@@ -7,25 +7,35 @@
 <meta name="description" content="Global Access 提供免费、稳定、自由的 Clash 与 Shadowrocket (小火箭) 节点订阅服务。专为独立开发、AI 工具使用、学术查阅及全球资讯获取打造的一键导入网络加速方案。" />
 <meta name="keywords" content="Clash订阅, 小火箭节点, Shadowrocket免费节点, 免费节点订阅, 学术查阅网络, AI工具加速, 独立开发, 科学上网, Global Access" />
 
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+<link
+  rel="stylesheet"
+  href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
+/>
 
 <style>
 :root{
     --bg:#040816;
+
     --card-bg:rgba(10,16,32,.72);
     --card-border:rgba(255,255,255,.08);
+
     --blue:#3b82f6;
     --blue2:#2563eb;
+
     --purple:#a855f7;
     --purple2:#7c3aed;
+
     --green:#22c55e;
     --green2:#06b6d4;
+
     --text:#ffffff;
     --sub:#94a3b8;
     --muted:#64748b;
-    --ad-gold:#fbbf24;
-    --ad-gold-bg:rgba(251,191,36,.06);
-    --ad-gold-border:rgba(251,191,36,.2);
+
+    /* 广告专属主题色 */
+    --ad-gold: #fbbf24;
+    --ad-gold-bg: rgba(251, 191, 36, 0.06);
+    --ad-gold-border: rgba(251, 191, 36, 0.2);
 }
 
 *{
@@ -41,20 +51,42 @@ html{
 body{
     background:var(--bg);
     color:var(--text);
-    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+
+    font-family:
+        -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        Roboto,
+        Helvetica,
+        Arial,
+        sans-serif;
+
     overflow-x:hidden;
     min-height:100vh;
     position:relative;
 }
 
+/* =========================
+   深空背景
+========================= */
 body::before{
     content:"";
     position:fixed;
     inset:0;
+
     background:
-        radial-gradient(circle at 12% 48%,rgba(37,99,235,.38),transparent 28%),
-        radial-gradient(circle at 86% 14%,rgba(168,85,247,.30),transparent 25%),
-        radial-gradient(circle at 50% -10%,rgba(59,130,246,.12),transparent 42%);
+        radial-gradient(circle at 12% 48%,
+            rgba(37,99,235,.38),
+            transparent 28%),
+
+        radial-gradient(circle at 86% 14%,
+            rgba(168,85,247,.30),
+            transparent 25%),
+
+        radial-gradient(circle at 50% -10%,
+            rgba(59,130,246,.12),
+            transparent 42%);
+
     z-index:-5;
 }
 
@@ -62,12 +94,18 @@ body::after{
     content:"";
     position:fixed;
     inset:0;
-    background-image:radial-gradient(rgba(255,255,255,.12) 1px,transparent 1px);
+
+    background-image:
+        radial-gradient(rgba(255,255,255,.12) 1px, transparent 1px);
+
     background-size:120px 120px;
+
     opacity:.22;
+
     z-index:-4;
 }
 
+/* 左星球 */
 .planet-left{
     position:fixed;
     width:760px;
@@ -75,11 +113,16 @@ body::after{
     left:-390px;
     bottom:-300px;
     border-radius:50%;
-    background:radial-gradient(circle at 38% 38%,rgba(96,165,250,.95),rgba(37,99,235,.42) 40%,rgba(0,0,0,0) 72%);
+    background:
+        radial-gradient(circle at 38% 38%,
+            rgba(96,165,250,.95),
+            rgba(37,99,235,.42) 40%,
+            rgba(0,0,0,0) 72%);
     filter:blur(2px);
     z-index:-3;
 }
 
+/* 右星球 */
 .planet-right{
     position:fixed;
     width:620px;
@@ -87,9 +130,14 @@ body::after{
     right:-250px;
     top:-90px;
     border-radius:50%;
-    background:radial-gradient(circle at 50% 50%,rgba(168,85,247,.52),rgba(76,29,149,.24) 45%,rgba(0,0,0,0) 72%);
+    background:
+        radial-gradient(circle at 50% 50%,
+            rgba(168,85,247,.52),
+            rgba(76,29,149,.24) 45%,
+            rgba(0,0,0,0) 72%);
     border:1px solid rgba(168,85,247,.24);
-    box-shadow:0 0 120px rgba(168,85,247,.18);
+    box-shadow:
+        0 0 120px rgba(168,85,247,.18);
     z-index:-3;
 }
 
@@ -104,6 +152,9 @@ body::after{
     transform:rotate(-12deg);
 }
 
+/* =========================
+   容器
+========================= */
 .container{
     width:100%;
     max-width:1180px;
@@ -111,6 +162,9 @@ body::after{
     padding:28px 20px 55px;
 }
 
+/* =========================
+   顶部
+========================= */
 .topbar{
     display:flex;
     align-items:center;
@@ -128,12 +182,14 @@ body::after{
     width:46px;
     height:46px;
     border-radius:14px;
-    background:linear-gradient(135deg,#2563eb,#7c3aed);
+    background:
+        linear-gradient(135deg,#2563eb,#7c3aed);
     display:flex;
     align-items:center;
     justify-content:center;
     font-size:18px;
-    box-shadow:0 12px 36px rgba(59,130,246,.36);
+    box-shadow:
+        0 12px 36px rgba(59,130,246,.36);
 }
 
 .brand-text h2{
@@ -152,6 +208,7 @@ body::after{
     display:flex;
     align-items:center;
     gap:14px;
+    flex-wrap:wrap;
 }
 
 .status-pill{
@@ -172,7 +229,8 @@ body::after{
     height:8px;
     border-radius:50%;
     background:#22c55e;
-    box-shadow:0 0 12px #22c55e;
+    box-shadow:
+        0 0 12px #22c55e;
 }
 
 .join-btn{
@@ -182,20 +240,59 @@ body::after{
     color:#fff;
     font-weight:700;
     font-size:14px;
-    background:linear-gradient(135deg,#2563eb,#0ea5e9);
+    background:
+        linear-gradient(135deg,#2563eb,#0ea5e9);
     border:1px solid rgba(255,255,255,.08);
     transition:.3s;
 }
 
 .join-btn:hover{
     transform:translateY(-2px);
-    box-shadow:0 10px 30px rgba(37,99,235,.36);
+    box-shadow:
+        0 10px 30px rgba(37,99,235,.36);
 }
 
+/* 新增：加入频道下方的两个 TG 搜索入口 */
+.search-links{
+    width:100%;
+    flex-basis:100%;
+    display:grid;
+    grid-template-columns:1fr;
+    gap:10px;
+}
+
+.search-link{
+    width:100%;
+    min-height:48px;
+    padding:12px 20px;
+    border-radius:999px;
+    text-decoration:none;
+    color:#fff;
+    font-weight:700;
+    font-size:14px;
+    background:
+        linear-gradient(135deg,#2563eb,#0ea5e9);
+    border:1px solid rgba(255,255,255,.08);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:8px;
+    transition:.3s;
+}
+
+.search-link:hover{
+    transform:translateY(-2px);
+    box-shadow:
+        0 10px 30px rgba(37,99,235,.36);
+}
+
+/* =========================
+   Hero
+========================= */
 .hero{
     text-align:center;
     margin-bottom:36px;
-    padding:0 10px;
+    padding: 0 10px;
 }
 
 .hero-badge{
@@ -214,11 +311,17 @@ body::after{
 }
 
 .hero h1{
-    font-size:clamp(30px,6.5vw,64px);
-    line-height:1.2;
-    font-weight:900;
-    letter-spacing:-1.5px;
-    background:linear-gradient(to right,#ffffff,#dbeafe,#a5b4fc);
+    font-size: clamp(30px, 6.5vw, 64px);
+    line-height: 1.2;
+    font-weight: 900;
+    letter-spacing: -1.5px;
+    background:
+        linear-gradient(
+            to right,
+            #ffffff,
+            #dbeafe,
+            #a5b4fc
+        );
     -webkit-background-clip:text;
     -webkit-text-fill-color:transparent;
 }
@@ -226,116 +329,114 @@ body::after{
 .hero p{
     margin-top:16px;
     color:#cbd5e1;
-    font-size:clamp(14px,2vw,18px);
-    line-height:1.6;
+    font-size: clamp(14px, 2vw, 18px);
+    line-height: 1.6;
 }
 
-/* 广告样式 */
-
-.ad-badge{
-    display:inline-block;
-    padding:2px 6px;
-    font-size:10px;
-    font-weight:800;
-    text-transform:uppercase;
-    border-radius:4px;
-    background:var(--ad-gold);
-    color:#000;
-    margin-right:8px;
-    vertical-align:middle;
+/* =========================
+   广告位样式系统（商业升级）
+========================= */
+.ad-badge {
+    display: inline-block;
+    padding: 2px 6px;
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    border-radius: 4px;
+    background: var(--ad-gold);
+    color: #000;
+    margin-right: 8px;
+    vertical-align: middle;
 }
 
-.ad-banner{
-    margin:-10px auto 36px;
-    padding:12px 20px;
-    border-radius:16px;
-    background:rgba(59,130,246,.06);
-    border:1px solid rgba(59,130,246,.18);
-    display:flex;
-    align-items:center;
-    justify-content:space-between;
-    text-decoration:none;
-    transition:.3s ease;
+/* 1. 顶部横幅广告（高转换率） */
+.ad-banner {
+    margin: -10px auto 36px;
+    padding: 12px 20px;
+    border-radius: 16px;
+    background: rgba(59,130,246,.06);
+    border: 1px solid rgba(59,130,246,.18);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-decoration: none;
+    transition: .3s ease;
+}
+.ad-banner:hover {
+    background: rgba(59,130,246,.12);
+    border-color: rgba(59,130,246,.35);
+    transform: translateY(-1px);
+}
+.ad-banner-content {
+    display: flex;
+    align-items: center;
+    font-size: 14px;
+    color: #e2e8f0;
+    text-align: left;
+}
+.ad-banner-content i {
+    color: #60a5fa;
+    margin-right: 8px;
+}
+.ad-banner-action {
+    font-size: 13px;
+    color: #60a5fa;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 6px;
 }
 
-.ad-banner:hover{
-    background:rgba(59,130,246,.12);
-    border-color:rgba(59,130,246,.35);
-    transform:translateY(-1px);
+/* 2. 中部推荐位广告 */
+.ad-middle {
+    margin: 32px 0;
+    padding: 16px;
+    border-radius: 20px;
+    background: var(--ad-gold-bg);
+    border: 1px dashed var(--ad-gold-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    text-decoration: none;
+    color: #fef08a;
+    font-size: 14px;
+    font-weight: 600;
+    transition: .3s;
+}
+.ad-middle:hover {
+    background: rgba(251, 191, 36, 0.1);
+    border-style: solid;
 }
 
-.ad-banner-content{
-    display:flex;
-    align-items:center;
-    font-size:14px;
-    color:#e2e8f0;
-    text-align:left;
+/* 3. 卡片内置赞助商广告 */
+.card-ad {
+    margin-top: 16px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    font-size: 12px;
+    text-align: left;
+    background: rgba(255,255,255,.03);
+    border: 1px solid rgba(255,255,255,.05);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-decoration: none;
+    color: var(--sub);
+    transition: .2s;
+}
+.card-ad:hover {
+    background: rgba(255,255,255,.07);
+    color: #fff;
+}
+.card-ad span {
+    display: flex;
+    align-items: center;
 }
 
-.ad-banner-content i{
-    color:#60a5fa;
-    margin-right:8px;
-}
-
-.ad-banner-action{
-    font-size:13px;
-    color:#60a5fa;
-    font-weight:700;
-    display:flex;
-    align-items:center;
-    gap:6px;
-}
-
-.ad-middle{
-    margin:32px 0;
-    padding:16px;
-    border-radius:20px;
-    background:var(--ad-gold-bg);
-    border:1px dashed var(--ad-gold-border);
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    gap:12px;
-    text-decoration:none;
-    color:#fef08a;
-    font-size:14px;
-    font-weight:600;
-    transition:.3s;
-}
-
-.ad-middle:hover{
-    background:rgba(251,191,36,.1);
-    border-style:solid;
-}
-
-.card-ad{
-    margin-top:16px;
-    padding:10px 12px;
-    border-radius:14px;
-    font-size:12px;
-    text-align:left;
-    background:rgba(255,255,255,.03);
-    border:1px solid rgba(255,255,255,.05);
-    display:flex;
-    align-items:center;
-    justify-content:space-between;
-    text-decoration:none;
-    color:var(--sub);
-    transition:.2s;
-}
-
-.card-ad:hover{
-    background:rgba(255,255,255,.07);
-    color:#fff;
-}
-
-.card-ad span{
-    display:flex;
-    align-items:center;
-}
-
-/* 主卡片 */
-
+/* =========================
+   卡片（已重构缩小比例，提高信息密度）
+========================= */
 .cards{
     display:grid;
     grid-template-columns:repeat(3,1fr);
@@ -347,8 +448,8 @@ body::after{
     position:relative;
     background:var(--card-bg);
     border:1px solid var(--card-border);
-    border-radius:24px;
-    padding:24px 20px;
+    border-radius:24px; /* 34px -> 24px */
+    padding:24px 20px;  /* 34px 30px -> 24px 20px */
     overflow:hidden;
     backdrop-filter:blur(24px);
     transition:.4s;
@@ -371,26 +472,35 @@ body::after{
 }
 
 .card-blue::before{
-    background:radial-gradient(circle at top,rgba(59,130,246,.52),transparent 55%);
+    background:
+        radial-gradient(circle at top,
+        rgba(59,130,246,.52),
+        transparent 55%);
 }
 
 .card-purple::before{
-    background:radial-gradient(circle at top,rgba(168,85,247,.52),transparent 55%);
+    background:
+        radial-gradient(circle at top,
+        rgba(168,85,247,.52),
+        transparent 55%);
 }
 
 .card-green::before{
-    background:radial-gradient(circle at top,rgba(34,197,94,.46),transparent 55%);
+    background:
+        radial-gradient(circle at top,
+        rgba(34,197,94,.46),
+        transparent 55%);
 }
 
 .icon-box{
-    width:68px;
-    height:68px;
-    border-radius:20px;
+    width:68px;        /* 94px -> 68px */
+    height:68px;       /* 94px -> 68px */
+    border-radius:20px;/* 30px -> 20px */
     display:flex;
     align-items:center;
     justify-content:center;
-    font-size:28px;
-    margin-bottom:18px;
+    font-size:28px;    /* 40px -> 28px */
+    margin-bottom:18px;/* 28px -> 18px */
     color:#fff;
 }
 
@@ -410,7 +520,7 @@ body::after{
 }
 
 .card h2{
-    font-size:26px;
+    font-size:26px;     /* 40px -> 26px */
     margin-bottom:10px;
     font-weight:800;
 }
@@ -418,18 +528,18 @@ body::after{
 .desc{
     color:#cbd5e1;
     line-height:1.6;
-    font-size:14px;
-    margin-bottom:20px;
-    flex-grow:1;
+    font-size:14px;    /* 16px -> 14px */
+    margin-bottom:20px;/* 30px -> 20px */
+    flex-grow:1; 
 }
 
 .main-btn{
     width:100%;
-    height:50px;
+    height:50px;       /* 62px -> 50px */
     border:none;
-    border-radius:14px;
+    border-radius:14px;/* 18px -> 14px */
     color:#fff;
-    font-size:15px;
+    font-size:15px;    /* 18px -> 15px */
     font-weight:800;
     display:flex;
     align-items:center;
@@ -466,12 +576,12 @@ body::after{
 
 .tool-btn{
     flex:1;
-    height:42px;
+    height:42px;       /* 52px -> 42px */
     border-radius:12px;
     border:1px solid rgba(255,255,255,.06);
     background:rgba(255,255,255,.03);
     color:#cbd5e1;
-    font-size:12px;
+    font-size:12px;    /* 13px -> 12px */
     font-weight:700;
     cursor:pointer;
     transition:.25s;
@@ -485,171 +595,8 @@ body::after{
 }
 
 /* =========================
-   新增：搜索服务入口
+   特性区
 ========================= */
-
-.search-section{
-    margin-top:18px;
-    padding:16px;
-    border-radius:18px;
-    background:rgba(255,255,255,.025);
-    border:1px solid rgba(255,255,255,.07);
-}
-
-.search-heading{
-    display:flex;
-    align-items:center;
-    justify-content:space-between;
-    margin-bottom:13px;
-}
-
-.search-heading-left{
-    display:flex;
-    align-items:center;
-    gap:9px;
-}
-
-.search-heading-icon{
-    width:30px;
-    height:30px;
-    border-radius:9px;
-    background:rgba(96,165,250,.13);
-    color:#60a5fa;
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    font-size:13px;
-}
-
-.search-heading h3{
-    font-size:14px;
-    color:#e2e8f0;
-    font-weight:800;
-}
-
-.search-heading small{
-    font-size:10px;
-    color:#64748b;
-    letter-spacing:.5px;
-}
-
-.search-grid{
-    display:grid;
-    grid-template-columns:repeat(2,minmax(0,1fr));
-    gap:10px;
-}
-
-.search-link{
-    position:relative;
-    min-width:0;
-    min-height:112px;
-    padding:14px 12px;
-    border-radius:15px;
-    text-decoration:none;
-    color:#fff;
-    display:flex;
-    flex-direction:column;
-    justify-content:space-between;
-    overflow:hidden;
-    border:1px solid rgba(255,255,255,.1);
-    transition:all .3s ease;
-}
-
-.search-link::before{
-    content:"";
-    position:absolute;
-    width:100px;
-    height:100px;
-    border-radius:50%;
-    right:-35px;
-    top:-40px;
-    background:rgba(255,255,255,.09);
-    filter:blur(2px);
-    pointer-events:none;
-}
-
-.search-link:hover{
-    transform:translateY(-4px);
-    border-color:rgba(255,255,255,.3);
-    filter:brightness(1.12);
-}
-
-.search-link.haisou{
-    background:linear-gradient(135deg,rgba(37,99,235,.32),rgba(79,70,229,.18));
-}
-
-.search-link.kuaisou{
-    background:linear-gradient(135deg,rgba(6,182,212,.28),rgba(14,165,233,.16));
-}
-
-.search-top{
-    display:flex;
-    align-items:center;
-    justify-content:space-between;
-    position:relative;
-    z-index:1;
-}
-
-.search-icon{
-    width:34px;
-    height:34px;
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    border-radius:10px;
-    font-size:15px;
-    background:rgba(255,255,255,.12);
-}
-
-.haisou .search-icon{
-    color:#93c5fd;
-}
-
-.kuaisou .search-icon{
-    color:#67e8f9;
-}
-
-.search-arrow{
-    font-size:12px;
-    color:rgba(255,255,255,.65);
-}
-
-.search-info{
-    position:relative;
-    z-index:1;
-    margin-top:12px;
-}
-
-.search-info strong{
-    display:block;
-    font-size:15px;
-    font-weight:800;
-    margin-bottom:4px;
-}
-
-.search-info span{
-    font-size:10px;
-    color:rgba(226,232,240,.75);
-    display:block;
-}
-
-.search-footer{
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    gap:6px;
-    color:#64748b;
-    font-size:10px;
-    margin-top:12px;
-}
-
-.search-footer i{
-    color:#60a5fa;
-    font-size:10px;
-}
-
-/* 特性区 */
-
 .features{
     display:grid;
     grid-template-columns:repeat(3,1fr);
@@ -682,8 +629,9 @@ body::after{
     font-size:13px;
 }
 
-/* Footer */
-
+/* =========================
+   Footer
+========================= */
 .footer{
     text-align:center;
     color:var(--muted);
@@ -692,8 +640,9 @@ body::after{
     padding-bottom:20px;
 }
 
-/* Toast */
-
+/* =========================
+   Toast
+========================= */
 .toast{
     position:fixed;
     bottom:30px;
@@ -715,86 +664,80 @@ body::after{
     opacity:1;
 }
 
-/* 二维码弹窗 */
-
-.modal-overlay{
-    position:fixed;
-    inset:0;
-    background:rgba(4,8,22,.75);
-    backdrop-filter:blur(16px);
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    opacity:0;
-    pointer-events:none;
-    transition:.3s ease;
-    z-index:10000;
+/* =========================
+   二维码弹窗组件样式
+========================= */
+.modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(4, 8, 22, 0.75);
+    backdrop-filter: blur(16px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: .3s ease;
+    z-index: 10000;
+}
+.modal-overlay.show {
+    opacity: 1;
+    pointer-events: auto;
+}
+.modal-card {
+    background: #0b1126;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 32px 24px;
+    border-radius: 28px;
+    text-align: center;
+    box-shadow: 0 25px 60px rgba(0,0,0,0.6);
+    max-width: 90%;
+    width: 320px;
+    transform: scale(0.85);
+    transition: .3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.modal-overlay.show .modal-card {
+    transform: scale(1);
+}
+.modal-card h3 {
+    margin-bottom: 20px;
+    font-size: 18px;
+    font-weight: 800;
+    color: #fff;
+}
+.qr-container {
+    background: #fff;
+    padding: 16px;
+    border-radius: 20px;
+    display: inline-block;
+    margin-bottom: 22px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+}
+.qr-container img {
+    display: block;
+    width: 180px;
+    height: 180px;
+}
+.close-modal-btn {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.08);
+    color: #cbd5e1;
+    padding: 12px 20px;
+    border-radius: 14px;
+    cursor: pointer;
+    font-weight: 700;
+    width: 100%;
+    transition: .2s;
+    font-size: 15px;
+}
+.close-modal-btn:hover {
+    background: rgba(255,255,255,0.12);
+    color: #fff;
 }
 
-.modal-overlay.show{
-    opacity:1;
-    pointer-events:auto;
-}
-
-.modal-card{
-    background:#0b1126;
-    border:1px solid rgba(255,255,255,.1);
-    padding:32px 24px;
-    border-radius:28px;
-    text-align:center;
-    box-shadow:0 25px 60px rgba(0,0,0,.6);
-    max-width:90%;
-    width:320px;
-    transform:scale(.85);
-    transition:.3s cubic-bezier(.34,1.56,.64,1);
-}
-
-.modal-overlay.show .modal-card{
-    transform:scale(1);
-}
-
-.modal-card h3{
-    margin-bottom:20px;
-    font-size:18px;
-    font-weight:800;
-    color:#fff;
-}
-
-.qr-container{
-    background:#fff;
-    padding:16px;
-    border-radius:20px;
-    display:inline-block;
-    margin-bottom:22px;
-    box-shadow:0 8px 24px rgba(0,0,0,.2);
-}
-
-.qr-container img{
-    display:block;
-    width:180px;
-    height:180px;
-}
-
-.close-modal-btn{
-    background:rgba(255,255,255,.06);
-    border:1px solid rgba(255,255,255,.08);
-    color:#cbd5e1;
-    padding:12px 20px;
-    border-radius:14px;
-    cursor:pointer;
-    font-weight:700;
-    width:100%;
-    transition:.2s;
-    font-size:15px;
-}
-
-.close-modal-btn:hover{
-    background:rgba(255,255,255,.12);
-    color:#fff;
-}
-
-/* 响应式 */
-
+/* =========================
+   响应式
+========================= */
 @media(max-width:1100px){
     .cards{
         grid-template-columns:1fr;
@@ -806,61 +749,40 @@ body::after{
 
 @media(max-width:700px){
     .topbar{
-        margin-bottom:32px;
+        margin-bottom: 32px;
+    }
+    .topbar{
         flex-direction:column;
         gap:20px;
     }
-
     .top-actions{
         width:100%;
         flex-direction:column;
     }
-
     .status-pill,
     .join-btn{
         width:100%;
         justify-content:center;
-        text-align:center;
     }
-
     .hero{
         margin-bottom:32px;
     }
-
     .hero-badge{
         margin-bottom:16px;
     }
-
     .card h2{
         font-size:24px;
     }
-
     .features{
         gap:18px;
     }
-
-    .ad-banner{
-        flex-direction:column;
-        gap:10px;
-        text-align:center;
+    .ad-banner {
+        flex-direction: column;
+        gap: 10px;
+        text-align: center;
     }
-
-    .ad-banner-content{
-        text-align:center;
-    }
-}
-
-@media(max-width:360px){
-    .search-grid{
-        gap:7px;
-    }
-
-    .search-link{
-        padding:12px 9px;
-    }
-
-    .search-info strong{
-        font-size:14px;
+    .ad-banner-content {
+        text-align: center;
     }
 }
 </style>
@@ -892,10 +814,36 @@ body::after{
                 <div class="dot"></div>
                 服务状态：正常
             </div>
-            <a href="https://t.me/clashv8" class="join-btn" target="_blank">
+            <a
+              href="https://t.me/clashv8"
+              class="join-btn"
+              target="_blank"
+            >
                 <i class="fa-brands fa-telegram"></i>
                 加入频道
             </a>
+
+            <!-- 新增的两个 TG 搜索引擎入口 -->
+            <div class="search-links">
+                <a
+                  href="https://t.me/kuai?start=a_3VAOFJJ"
+                  class="search-link"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    TG 搜索引擎 → 快搜
+                </a>
+                <a
+                  href="https://t.me/haisou?start=a_8422734400"
+                  class="search-link"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    TG 搜索引擎 → 海搜
+                </a>
+            </div>
         </div>
     </div>
 
@@ -904,11 +852,14 @@ body::after{
             <i class="fa-solid fa-bolt"></i>
             长期维护 · 免费订阅
         </div>
-        <h1>全球网络 自由畅通</h1>
-        <p>支持 Clash / Shadowrocket 一键导入</p>
+        <h1>
+            全球网络 自由畅通
+        </h1>
+        <p>
+            支持 Clash / Shadowrocket 一键导入
+        </p>
     </div>
 
-    <!-- 顶部广告 -->
     <a href="https://t.me/zmxooxc" target="_blank" class="ad-banner" onclick="trackAdClick('top-banner')">
         <div class="ad-banner-content">
             <span class="ad-badge">Sponsor</span>
@@ -921,8 +872,6 @@ body::after{
     </a>
 
     <div class="cards">
-
-        <!-- Clash -->
         <div class="card card-blue">
             <div>
                 <div class="icon-box icon-blue">
@@ -935,26 +884,25 @@ body::after{
                     多平台客户端通用
                 </div>
             </div>
-
             <div>
-                <a class="main-btn btn-blue" href="clash://install-config?url=https%3A%2F%2Ftian.zmxoo.xyz%2Fsubapi">
+                <a
+                  class="main-btn btn-blue"
+                  href="clash://install-config?url=https%3A%2F%2Ftian.zmxoo.xyz%2Fsubapi"
+                >
                     <i class="fa-solid fa-rocket"></i>
                     一键导入订阅
                 </a>
-
                 <div class="tools">
                     <button class="tool-btn" onclick="copyText('https://tian.zmxoo.xyz/subapi')">复制订阅</button>
-                    <button class="tool-btn" onclick="showQR('Clash 订阅二维码','https://tian.zmxoo.xyz/subapi')">扫码导入</button>
+                    <button class="tool-btn" onclick="showQR('Clash 订阅二维码', 'https://tian.zmxoo.xyz/subapi')">扫码导入</button>
                 </div>
-
                 <a href="https://t.me/clashv8" target="_blank" class="card-ad" onclick="trackAdClick('clash-inner-ad')">
-                    <span><span class="ad-badge" style="transform:scale(.95)">广告</span>云际全专线 4k 极速秒开</span>
+                    <span><span class="ad-badge" style="transform: scale(0.95);">广告</span>云际全专线 4k 极速秒开</span>
                     <i class="fa-solid fa-angle-right"></i>
                 </a>
             </div>
         </div>
 
-        <!-- Shadowrocket -->
         <div class="card card-purple">
             <div>
                 <div class="icon-box icon-purple">
@@ -967,26 +915,25 @@ body::after{
                     扫码即可连接使用
                 </div>
             </div>
-
             <div>
-                <a class="main-btn btn-purple" href="sub://https://tian.zmxoo.xyz/linkapi">
+                <a
+                  class="main-btn btn-purple"
+                  href="sub://https://tian.zmxoo.xyz/linkapi"
+                >
                     <i class="fa-solid fa-paper-plane"></i>
                     一键导入订阅
                 </a>
-
                 <div class="tools">
                     <button class="tool-btn" onclick="copyText('https://tian.zmxoo.xyz/linkapi')">复制订阅</button>
-                    <button class="tool-btn" onclick="showQR('小火箭订阅二维码','https://tian.zmxoo.xyz/linkapi')">扫码导入</button>
+                    <button class="tool-btn" onclick="showQR('小火箭订阅二维码', 'sub://https://tian.zmxoo.xyz/linkapi')">扫码导入</button>
                 </div>
-
                 <a href="https://id88888888.com" target="_blank" class="card-ad" onclick="trackAdClick('rocket-inner-ad')">
-                    <span><span class="ad-badge" style="transform:scale(.95)">特惠</span>小火箭免费共享ID</span>
+                    <span><span class="ad-badge" style="transform: scale(0.95);">特惠</span>小火箭免费共享ID</span>
                     <i class="fa-solid fa-angle-right"></i>
                 </a>
             </div>
         </div>
 
-        <!-- Telegram -->
         <div class="card card-green">
             <div>
                 <div class="icon-box icon-green">
@@ -999,125 +946,58 @@ body::after{
                     订阅异常实时通知
                 </div>
             </div>
-
             <div>
-                <a class="main-btn btn-green" href="https://t.me/clashv8" target="_blank">
-                    <i class="fa-brands fa-telegram"></i>
-                    进入 Telegram 社区
-                </a>
+                <a
+                  class="main-btn btn-green"
+                  href="https://t.me/clashv8"
+                  target="_blank"
+                >
+<i class="fa-brands fa-telegram"></i>
+    进入 Telegram 社区
+</a>
 
-                <div class="tools" style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;">
-                    <button class="tool-btn" style="width:100%;height:42px;" onclick="window.open('https://t.me/clashv8','_blank')">加入频道</button>
-                    <button class="tool-btn" style="width:100%;height:42px;" onclick="window.location.href='tg://resolve?domain=clashv8'">打开频道</button>
-                </div>
+<div class="tools" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;">
+    <button class="tool-btn" style="width: 100%; height: 42px;" onclick="window.open('https://t.me/clashv8', '_blank')">加入频道</button>
+    <button class="tool-btn" style="width: 100%; height: 42px;" onclick="window.location.href='tg://resolve?domain=clashv8'">打开频道</button>
+</div>
 
-                <div class="tools" style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:10px;">
-                    <button class="tool-btn" style="width:100%;height:42px;" onclick="window.open('https://t.me/zmxoox','_blank')">加入群聊</button>
-                    <button class="tool-btn" style="width:100%;height:42px;" onclick="window.location.href='tg://resolve?domain=zmxoox'">打开群聊</button>
-                </div>
+<!-- 群聊部分（布局保持与频道下方广告栏一致） -->
+<div class="tools" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 10px;">
+    <button class="tool-btn" style="width: 100%; height: 42px;" onclick="window.open('https://t.me/zmxoox', '_blank')">加入群聊</button>
+    <button class="tool-btn" style="width: 100%; height: 42px;" onclick="window.location.href='tg://resolve?domain=zmxoox'">打开群聊</button>
+</div>
 
-                <!-- 新增：搜索服务入口 -->
-                <div class="search-section">
-
-                    <div class="search-heading">
-                        <div class="search-heading-left">
-                            <div class="search-heading-icon">
-                                <i class="fa-solid fa-magnifying-glass"></i>
-                            </div>
-                            <h3>快捷搜索</h3>
-                        </div>
-                        <small>SEARCH TOOLS</small>
-                    </div>
-
-                    <div class="search-grid">
-
-                        <a
-                            href="https://t.me/haisou?start=a_8422734400"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="search-link haisou"
-                            onclick="trackAdClick('haisou-search')"
-                        >
-                            <div class="search-top">
-                                <div class="search-icon">
-                                    <i class="fa-solid fa-water"></i>
-                                </div>
-                                <i class="fa-solid fa-arrow-up-right-from-square search-arrow"></i>
-                            </div>
-
-                            <div class="search-info">
-                                <strong>海搜搜索</strong>
-                                <span>探索更多 · 全网搜索</span>
-                            </div>
-                        </a>
-
-                        <a
-                            href="https://t.me/kuai?start=a_3VAOFJJ"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="search-link kuaisou"
-                            onclick="trackAdClick('kuaisou-search')"
-                        >
-                            <div class="search-top">
-                                <div class="search-icon">
-                                    <i class="fa-solid fa-bolt"></i>
-                                </div>
-                                <i class="fa-solid fa-arrow-up-right-from-square search-arrow"></i>
-                            </div>
-
-                            <div class="search-info">
-                                <strong>快搜搜索</strong>
-                                <span>快速检索 · 即点即用</span>
-                            </div>
-                        </a>
-
-                    </div>
-
-                    <div class="search-footer">
-                        <i class="fa-solid fa-circle-check"></i>
-                        更多搜索工具，一键直达
-                    </div>
-
-                </div>
-
-                <a href="https://t.me/clashv8" target="_blank" class="card-ad" onclick="trackAdClick('tg-inner-ad')" style="margin-top:10px;">
-                    <span><span class="ad-badge" style="transform:scale(.95)">推荐</span>大厂 ChatGPT 镜像站免翻直连</span>
-                    <i class="fa-solid fa-angle-right"></i>
-                </a>
-
+<a href="https://t.me/clashv8" target="_blank" class="card-ad" onclick="trackAdClick('tg-inner-ad')" style="display: flex; align-items: center; justify-content: space-between; margin-top: 10px; text-decoration: none;">
+    <span><span class="ad-badge" style="transform: scale(0.95);">推荐</span>大厂 ChatGPT 镜像站免翻直连</span>
+    <i class="fa-solid fa-angle-right"></i>
+</a>
             </div>
         </div>
-
     </div>
 
-    <!-- 中部广告 -->
     <a href="https://t.me/zmxooxc" target="_blank" class="ad-middle" onclick="trackAdClick('middle-text-ad')">
-        <span class="ad-badge">🔥 热门推荐</span>
-        长期招募各梯队优质赞助商 / 机场主挂载本位，商务合作请联系 TG 频道主。
+        <span class="ad-badge">🔥 热门推荐</span> 长期招募各梯队优质赞助商 / 机场主挂载本位，商务合作请联系 TG 频道主。
     </a>
 
-    <!-- 特性 -->
     <div class="features">
         <div class="feature">
-            <i class="fa-solid fa-shield-halved" style="color:#60a5fa;"></i>
+            <i class="fa-solid fa-shield-halved" style="color: #60a5fa;"></i>
             <h3>长期维护</h3>
             <p>
                 公益免费订阅<br>
                 持续更新节点配置
             </p>
         </div>
-
         <div class="feature">
-            <i class="fa-solid fa-globe" style="color:#c084fc;"></i>
+            <i class="fa-solid fa-globe" style="color: #c084fc;"></i>
             <h3>全球覆盖</h3>
             <p>
                 多地区节点接入<br>
                 自动规则分流
             </p>
         </div>
-
         <div class="feature">
-            <i class="fa-solid fa-bolt" style="color:#34d399;"></i>
+            <i class="fa-solid fa-bolt" style="color: #34d399;"></i>
             <h3>一键导入</h3>
             <p>
                 支持 Clash / 小火箭<br>
@@ -1126,35 +1006,24 @@ body::after{
         </div>
     </div>
 
-    <!-- SEO介绍 -->
-    <div style="max-width:860px;margin:0 auto 50px;padding:0 20px;text-align:center;color:var(--sub);font-size:14px;line-height:1.9;">
-        <h3 style="color:#cbd5e1;font-size:16px;margin-bottom:12px;font-weight:700;">为什么选择 Global Access 公益订阅？</h3>
-
-        <p style="margin-bottom:12px;">
-            对于从事<strong>独立开发 (Indie Hacker)</strong>、<strong>学术研究</strong>以及需要频繁使用 <strong>ChatGPT 等前沿 AI 工具</strong>的用户而言，一个稳定、低延迟的全球 network 环境是核心生产力。在寻找可用节点的网络环境中，许多人经常遭遇配置失效或高昂费用的困扰。
-        </p>
-
-        <p>
-            Global Access 致力于提供长期免费的公益网络路由支持。无论您使用的是 <strong>Clash (Meta/Mihomo)</strong> 还是 <strong>Shadowrocket (小火箭)</strong>，只需一键点击或扫码导入，即可轻松获取更新的节点配置。我们希望帮助您打破信息壁垒，让获取全球资讯、流媒体访问和前沿技术查阅变得更加自由畅通。
-        </p>
+    <div style="max-width: 860px; margin: 0 auto 50px; padding: 0 20px; text-align: center; color: var(--sub); font-size: 14px; line-height: 1.9;">
+        <h3 style="color: #cbd5e1; font-size: 16px; margin-bottom: 12px; font-weight: 700;">为什么选择 Global Access 公益订阅？</h3>
+        <p style="margin-bottom: 12px;">对于从事<strong>独立开发 (Indie Hacker)</strong>、<strong>学术研究</strong>以及需要频繁使用 <strong>ChatGPT 等前沿 AI 工具</strong>的用户而言，一个稳定、低延迟的全球 network 环境是核心生产力。在寻找可用节点的网络环境中，许多人经常遭遇配置失效或高昂费用的困扰。</p>
+        <p>Global Access 致力于提供长期免费的公益网络路由支持。无论您使用的是 <strong>Clash (Meta/Mihomo)</strong> 还是 <strong>Shadowrocket (小火箭)</strong>，只需一键点击或扫码导入，即可轻松获取更新的节点配置。我们希望帮助您打破信息壁垒，让获取全球资讯、流媒体访问和前沿技术查阅变得更加自由畅通。</p>
     </div>
 
-    <!-- Footer -->
     <div class="footer">
         © 2026 Global Access<br>
         免费订阅 · 公益共享 · 长期维护<br>
         仅供网络技术交流学习使用<br>
         请遵守当地法律法规
     </div>
-
 </div>
 
-<!-- Toast -->
 <div id="toast" class="toast">
     复制成功
 </div>
 
-<!-- 二维码弹窗 -->
 <div id="qrModal" class="modal-overlay" onclick="closeQR()">
     <div class="modal-card" onclick="event.stopPropagation()">
         <h3 id="qrTitle">订阅二维码</h3>
@@ -1167,123 +1036,83 @@ body::after{
 
 <script>
 // 页面加载逻辑
-document.addEventListener("DOMContentLoaded",function(){
+document.addEventListener("DOMContentLoaded", function() {
+    const subapiUrl = "https://tian.zmxoo.xyz/subapi";
+    const linkapiUrl = "https://tian.zmxoo.xyz/linkapi";
 
-    const subapiUrl="https://tian.zmxoo.xyz/subapi";
-    const linkapiUrl="https://tian.zmxoo.xyz/linkapi";
-
-    // Clash 参数
-    const clashCard=document.querySelector('.card-blue');
-
-    if(clashCard){
-        clashCard.querySelector('.main-btn').href=
-            `clash://install-config?url=${encodeURIComponent(subapiUrl)}`;
-
-        const tools=clashCard.querySelectorAll('.tool-btn');
-
-        tools[0].setAttribute('onclick',`copyText('${subapiUrl}')`);
-        tools[1].setAttribute('onclick',`showQR('Clash 订阅二维码','${subapiUrl}')`);
+    // 动态绑定 Clash 参数
+    const clashCard = document.querySelector('.card-blue');
+    if (clashCard) {
+        clashCard.querySelector('.main-btn').href = `clash://install-config?url=${encodeURIComponent(subapiUrl)}`;
+        const tools = clashCard.querySelectorAll('.tool-btn');
+        tools[0].setAttribute('onclick', `copyText('${subapiUrl}')`);
+        tools[1].setAttribute('onclick', `showQR('Clash 订阅二维码', '${subapiUrl}')`);
     }
 
-    // Shadowrocket 参数
-    const ssrCard=document.querySelector('.card-purple');
+    // 动态绑定小火箭参数 (使用正确的 Scheme)
+    const ssrCard = document.querySelector('.card-purple');
+    if (ssrCard) {
+        const shadowrocketScheme = `shadowrocket://install-config?url=${encodeURIComponent(linkapiUrl)}`;
+        ssrCard.querySelector('.main-btn').href = shadowrocketScheme;
 
-    if(ssrCard){
-        const shadowrocketScheme=
-            `shadowrocket://install-config?url=${encodeURIComponent(linkapiUrl)}`;
-
-        ssrCard.querySelector('.main-btn').href=shadowrocketScheme;
-
-        const tools=ssrCard.querySelectorAll('.tool-btn');
-
-        tools[0].setAttribute('onclick',`copyText('${linkapiUrl}')`);
-        tools[1].setAttribute('onclick',`showQR('小火箭订阅二维码','${linkapiUrl}')`);
+        const tools = ssrCard.querySelectorAll('.tool-btn');
+        tools[0].setAttribute('onclick', `copyText('${linkapiUrl}')`);
+        tools[1].setAttribute('onclick', `showQR('小火箭订阅二维码', '${linkapiUrl}')`);
     }
-
 });
 
-// 复制订阅链接
-function copyText(text){
-
-    if(navigator.clipboard && window.isSecureContext){
-
-        navigator.clipboard.writeText(text)
-            .then(showToast)
-            .catch(fallbackCopy);
-
-    }else{
+// 核心功能：剪贴板复制
+function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(showToast).catch(fallbackCopy);
+    } else {
         fallbackCopy();
     }
 
-    function fallbackCopy(){
-
-        const textArea=document.createElement("textarea");
-
-        textArea.value=text;
-        textArea.style.position="fixed";
-        textArea.style.opacity="0";
-
+    function fallbackCopy() {
+        const textArea = document.createElement("textarea");
+        textArea.value = text;
+        textArea.style.position = "fixed";
+        textArea.style.opacity = "0";
         document.body.appendChild(textArea);
-
         textArea.focus();
         textArea.select();
-
-        try{
-            const success=document.execCommand('copy');
-
-            if(success){
-                showToast();
-            }else{
-                alert('复制失败，请手动复制链接');
-            }
-
-        }catch(err){
+        try {
+            document.execCommand('copy');
+            showToast();
+        } catch (err) {
             alert('复制失败，请手动复制链接');
         }
-
         document.body.removeChild(textArea);
     }
 
-    function showToast(){
-
-        const toast=document.getElementById("toast");
-
+    function showToast() {
+        const toast = document.getElementById("toast");
         toast.classList.add("show");
-
-        if(window.toastTimer){
-            clearTimeout(window.toastTimer);
-        }
-
-        window.toastTimer=setTimeout(()=>{
+        if (window.toastTimer) clearTimeout(window.toastTimer);
+        window.toastTimer = setTimeout(() => {
             toast.classList.remove("show");
-        },2200);
+        }, 2200);
     }
 }
 
-// 二维码
-function showQR(title,text){
-
-    document.getElementById("qrTitle").innerText=title;
-
-    document.getElementById("qrImage").src=
-        "https://api.qrserver.com/v1/create-qr-code/?size=250x250&data="
-        +encodeURIComponent(text);
-
+// 核心功能：打开二维码弹窗
+function showQR(title, text) {
+    document.getElementById("qrTitle").innerText = title;
+    document.getElementById("qrImage").src = "https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=" + encodeURIComponent(text);
     document.getElementById("qrModal").classList.add("show");
 }
 
-// 关闭二维码
-function closeQR(){
-
+// 核心功能：关闭二维码弹窗
+function closeQR() {
     document.getElementById("qrModal").classList.remove("show");
-
 }
 
-// 广告点击统计
-function trackAdClick(adPositionId){
-
+// 商业化升级：广告点击数据统计/埋点追踪占位函数
+function trackAdClick(adPositionId) {
     console.log(`[商业统计] 广告位被点击: ${adPositionId}`);
-
+    // 后期如需接入自建统计或 Google Analytics，可在下方直接追加代码
+    // fetch(`/api/track?pos=${adPositionId}`);
 }
 </script>
 
