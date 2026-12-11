@@ -1,3209 +1,1120 @@
-/**
- * Telegram Bot Worker v3.72 Optimized AI
- * 架构: Cloudflare Workers + D1 Database
- *
- * ✅ P0:
- * - Webhook secret_token 校验（拒绝非 Telegram）
- * - /submit_token 强制 initData 验签（不信任 userId）
- * - 管理员鉴权 Set 精确匹配（避免 includes 子串误判）
- * - 话题创建分布式幂等（D1 抢锁）
- *
- * ✅ P1:
- * - update 幂等去重（processed_updates）
- * - 全局/单用户限流（ratelimits，使用 RETURNING 降低 round trips）
- * - TG API 重试与退避（429/5xx/网络异常）
- * - 话题轮询指数退避 + 抖动，降低 D1 压力
- *
- * ✅ P2:
- * - 正则 ReDoS 缓解：限制输入长度 + 拒绝高风险 regex 形态
- * - messages 表 TTL 清理（默认保留 30 天），异步概率触发
- *
- * ✅ 修复：
- * - 屏蔽用户不再“/start 自愈解封”；屏蔽后无法再发送消息触达管理员
- * - 新增管理员私聊命令：/reset <id> 强制用户重新验证
- * - AI 翻译默认开启，默认模型切换为 llama-3.1-8b-instruct-fast，并增加失败告警/状态面板
- *
- * 需要新增环境变量：
- * - TELEGRAM_WEBHOOK_SECRET: Telegram setWebhook 的 secret_token（请求头 X-Telegram-Bot-Api-Secret-Token）
- */
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Global Access - 免费 Clash/小火箭节点订阅 | 独立开发与前沿 AI 必备网络</title>
+<meta name="description" content="Global Access 提供免费、稳定、自由的 Clash 与 Shadowrocket (小火箭) 节点订阅服务。专为独立开发、AI 工具使用、学术查阅及全球资讯获取打造的一键导入网络加速方案。" />
+<meta name="keywords" content="Clash订阅, 小火箭节点, Shadowrocket免费节点, 免费节点订阅, 学术查阅网络, AI工具加速, 独立开发, 科学上网, Global Access" />
 
-// --- 1. 静态配置与常量 ---
-const CACHE = {
-  data: {},
-  ts: 0,
-  ttl: 60000,
-  locks: new Set(), // isolate 内短 TTL 防抖（不用于分布式一致性）
-  admin: {
-    ts: 0,
-    ttl: 60000,
-    primarySet: new Set(),
-    authSet: new Set()
-  },
-  // 清理节流：避免每个请求都触发清理
-  cleanup: {
-    processed_updates_ts: 0,
-    ratelimits_ts: 0,
-    messages_ts: 0
-  },
-  mediaGroups: new Map()
-};
+<link
+  rel="stylesheet"
+  href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
+/>
 
-const DEFAULT_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
-const LEGACY_AI_MODELS = new Set(["@cf/meta/llama-3.1-8b-instruct"]);
-const AI_MAX_INPUT_CHARS = 1800;
-const AI_NOTIFY_COOLDOWN_MS = 5 * 60 * 1000;
-const AI_BOOT_MIGRATION_KEY = "migration_ai_default_on_v371";
+<style>
+:root{
+    --bg:#040816;
 
-const DEFAULTS = {
-  // 基础
-  welcome_msg: "欢迎 {name}！请先完成验证。",
+    --card-bg:rgba(10,16,32,.72);
+    --card-border:rgba(255,255,255,.08);
 
-  // 验证
-  enable_verify: "false", // 已改为纯问题验证，不再使用 CAPTCHA
-  enable_qa_verify: "true",
-  captcha_mode: "question", // 兼容旧配置；当前验证仅使用问题验证
-  verif_q: "1+1=?\n提示：答案在简介中。",
-  verif_a: "2",
+    --blue:#3b82f6;
+    --blue2:#2563eb;
 
-  // 风控
-  block_threshold: "5",
-  enable_admin_receipt: "true", // 保留但不再使用（已按需求移除文字回执）
-  receipt_default_enabled: "true",
+    --purple:#a855f7;
+    --purple2:#7c3aed;
 
-  // 转发开关
-  enable_image_forwarding: "true",
-  enable_link_forwarding: "true",
-  enable_text_forwarding: "true",
-  enable_channel_forwarding: "true",
-  enable_forward_forwarding: "true",
-  enable_audio_forwarding: "true",
-  enable_sticker_forwarding: "true",
+    --green:#22c55e;
+    --green2:#06b6d4;
 
-  // 话题与列表
-  backup_group_id: "",
-  unread_topic_id: "",
-  blocked_topic_id: "",
-  busy_mode: "false",
-  busy_msg: "当前是非营业时间，消息已收到，管理员稍后回复。",
-  enable_ai_translation: "true",
-  ai_translation_model: DEFAULT_AI_MODEL,
-  ai_translation_target_lang: "简体中文",
-  block_keywords: "[]",
-  keyword_responses: "[]",
-  authorized_admins: "[]"
-};
+    --text:#ffffff;
+    --sub:#94a3b8;
+    --muted:#64748b;
 
-const CONFIG_BACKUP_EXCLUDE = new Set(["enable_admin_receipt"]);
-const CONFIG_BACKUP_KEYS = Object.keys(DEFAULTS).filter(k => !CONFIG_BACKUP_EXCLUDE.has(k));
+    /* 广告专属主题色 */
+    --ad-gold: #fbbf24;
+    --ad-gold-bg: rgba(251, 191, 36, 0.06);
+    --ad-gold-border: rgba(251, 191, 36, 0.2);
+}
 
-// 已送达 reaction
-const DELIVERED_REACTION = "👍";
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+}
 
-// 幂等/限流/锁参数
-const PROCESSED_UPDATES_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7d
-const RATELIMIT_CLEANUP_TTL_MS = 10 * 60 * 1000; // ratelimits 仅保留 10min
+html{
+    scroll-behavior:smooth;
+}
 
-// 私聊消息限流（跨实例）
-const RATELIMIT_USER_WINDOW_MS = 2000; // 2s
-const RATELIMIT_USER_MAX = 6; // 每用户 2s 最多 6 条
-const RATELIMIT_GLOBAL_WINDOW_MS = 10000; // 10s
-const RATELIMIT_GLOBAL_MAX = 250; // 全局 10s 最多 250 条
+body{
+    background:var(--bg);
+    color:var(--text);
 
-// /submit_token 限流（防滥用）
-const SUBMIT_RL_WINDOW_MS = 60000; // 60s
-const SUBMIT_RL_IP_MAX = 30; // 每 IP 每分钟最多 30 次（含失败）
-const SUBMIT_RL_UID_MAX = 10; // 每 uid 每分钟最多 10 次（含失败）
+    font-family:
+        -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        Roboto,
+        Helvetica,
+        Arial,
+        sans-serif;
 
-// 话题创建锁
-const TOPIC_LOCK_STALE_MS = 60 * 1000; // 话题创建锁 1min 视为过期
-const TOPIC_LOCK_POLL_MAX = 8; // 轮询次数减少
-const TOPIC_LOCK_POLL_BASE_MS = 160; // 指数退避 base
+    overflow-x:hidden;
+    min-height:100vh;
+    position:relative;
+}
 
-// 验证 nonce
-const VERIFY_NONCE_TTL_MS = 15 * 60 * 1000; // 15min
+/* =========================
+   深空背景
+========================= */
+body::before{
+    content:"";
+    position:fixed;
+    inset:0;
 
-// messages TTL
-const MESSAGES_TTL_DAYS = 30;
+    background:
+        radial-gradient(circle at 12% 48%,
+            rgba(37,99,235,.38),
+            transparent 28%),
 
-// 媒体组收集窗口：Telegram 相册会拆成多条 update，短暂等待后合并处理
-const MEDIA_GROUP_COLLECT_MS = 1200;
-const MEDIA_GROUP_MAX_ITEMS = 10;
+        radial-gradient(circle at 86% 14%,
+            rgba(168,85,247,.30),
+            transparent 25%),
 
-// Regex 安全策略（ReDoS 缓解）
-const REGEX_MAX_PATTERN_LEN = 256;
-const REGEX_MAX_TEXT_LEN = 512; // 仅对前 512 字符做 regex test，降低灾难性回溯伤害
-const REGEX_REJECT_PATTERNS = [
-  /\([^)]*\)\s*[+*{]/,
-  /\(\s*\.\*\s*\)\s*\+/,
-  /\(\s*\.\+\s*\)\s*\+/,
-  /\\[1-9]/,
-  /\(\?<=[\s\S]*\)/,
-  /\(\?<![\s\S]*\)/
-];
+        radial-gradient(circle at 50% -10%,
+            rgba(59,130,246,.12),
+            transparent 42%);
 
-const FILTER_BUTTON_ROWS = [
-  [["转发", "enable_forward_forwarding"]],
-  [["媒体", "enable_image_forwarding"], ["语音", "enable_audio_forwarding"]],
-  [["贴纸", "enable_sticker_forwarding"], ["链接", "enable_link_forwarding"]],
-  [["频道", "enable_channel_forwarding"], ["文本", "enable_text_forwarding"]]
-];
+    z-index:-5;
+}
 
-const LIST_CONFIG_KEYS = {
-  ar: "keyword_responses",
-  kw: "block_keywords",
-  auth: "authorized_admins"
-};
+body::after{
+    content:"";
+    position:fixed;
+    inset:0;
 
-// 消息类型定义
-const MSG_TYPES = [
-  {
-    check: m => !!(m.forward_from || m.forward_from_chat || m.forward_origin),
-    key: "enable_forward_forwarding",
-    name: "转发消息",
-    extra: m => (m.forward_from_chat?.type === "channel" || m.forward_origin?.type === "channel" ? "enable_channel_forwarding" : "")
-  },
-  { check: m => !!(m.audio || m.voice), key: "enable_audio_forwarding", name: "语音/音频" },
-  { check: m => !!(m.sticker || m.animation), key: "enable_sticker_forwarding", name: "贴纸/GIF" },
-  { check: m => !!(m.photo || m.video || m.document || m.video_note), key: "enable_image_forwarding", name: "媒体文件" },
-  { check: m => [...(m.entities || []), ...(m.caption_entities || [])].some(e => ["url", "text_link"].includes(e.type)), key: "enable_link_forwarding", name: "链接" },
-  { check: m => !!m.text && !m.photo && !m.video && !m.document, key: "enable_text_forwarding", name: "文本" }
-];
+    background-image:
+        radial-gradient(rgba(255,255,255,.12) 1px, transparent 1px);
 
-// --- 2. 核心入口 ---
-export default {
-  async fetch(req, env, ctx) {
-    const url = new URL(req.url);
+    background-size:120px 120px;
 
-    try {
-      await ensureDbInit(env);
+    opacity:.22;
 
-      if (req.method === "GET") {
-        if (url.pathname === "/verify") return handleVerifyPage(url, env);
-        if (url.pathname === "/") return new Response("Bot v3.72 Optimized (DB OK + Hardened + Block Fix + /reset)", { status: 200 });
-      }
+    z-index:-4;
+}
 
-      if (req.method === "POST") {
-        // /submit_token：外部网页回调，不走 webhook secret，但必须限流 + 强验签
-        if (url.pathname === "/submit_token") return handleTokenSubmit(req, env, ctx);
+/* 左星球 */
+.planet-left{
+    position:fixed;
+    width:760px;
+    height:760px;
+    left:-390px;
+    bottom:-300px;
+    border-radius:50%;
+    background:
+        radial-gradient(circle at 38% 38%,
+            rgba(96,165,250,.95),
+            rgba(37,99,235,.42) 40%,
+            rgba(0,0,0,0) 72%);
+    filter:blur(2px);
+    z-index:-3;
+}
 
-        // Webhook secret_token 校验：拒绝非 Telegram
-        if (!isTelegramWebhook(req, env)) {
-          return new Response("Forbidden", { status: 403 });
-        }
+/* 右星球 */
+.planet-right{
+    position:fixed;
+    width:620px;
+    height:620px;
+    right:-250px;
+    top:-90px;
+    border-radius:50%;
+    background:
+        radial-gradient(circle at 50% 50%,
+            rgba(168,85,247,.52),
+            rgba(76,29,149,.24) 45%,
+            rgba(0,0,0,0) 72%);
+    border:1px solid rgba(168,85,247,.24);
+    box-shadow:
+        0 0 120px rgba(168,85,247,.18);
+    z-index:-3;
+}
 
-        let update;
-        try {
-          update = await req.json();
-        } catch {
-          return new Response("Bad Request", { status: 400 });
-        }
+.ring{
+    position:absolute;
+    width:780px;
+    height:180px;
+    border:1px solid rgba(168,85,247,.35);
+    border-radius:50%;
+    top:190px;
+    left:-95px;
+    transform:rotate(-12deg);
+}
 
-        // 先抢占 update_id，再完成业务处理；失败时撤销占位并返回 500，允许 Telegram 重投。
-        const ok = await markUpdateOnce(update, env, ctx);
-        if (!ok) return new Response("OK");
-        try {
-          await handleUpdate(update, env, ctx);
-          return new Response("OK");
-        } catch (e) {
-          const updateId = update?.update_id;
-          if (updateId !== undefined && updateId !== null) {
-            await sql(env, "DELETE FROM processed_updates WHERE update_id=?", String(updateId));
-          }
-          console.error("handleUpdate Failed; update released for retry:", e?.message || e);
-          return new Response("Retry", { status: 500 });
-        }
-      }
-    } catch (e) {
-      console.error("Critical Worker Error:", e);
-      return new Response("Internal Server Error", { status: 500 });
+/* =========================
+   容器
+========================= */
+.container{
+    width:100%;
+    max-width:1180px;
+    margin:auto;
+    padding:28px 20px 55px;
+}
+
+/* =========================
+   顶部
+========================= */
+.topbar{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    margin-bottom:48px;
+}
+
+.brand{
+    display:flex;
+    align-items:center;
+    gap:14px;
+}
+
+.brand-logo{
+    width:46px;
+    height:46px;
+    border-radius:14px;
+    background:
+        linear-gradient(135deg,#2563eb,#7c3aed);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size:18px;
+    box-shadow:
+        0 12px 36px rgba(59,130,246,.36);
+}
+
+.brand-text h2{
+    font-size:18px;
+    font-weight:800;
+    letter-spacing:.3px;
+}
+
+.brand-text p{
+    margin-top:2px;
+    font-size:12px;
+    color:var(--sub);
+}
+
+.top-actions{
+    display:flex;
+    align-items:center;
+    gap:14px;
+    flex-wrap:wrap;
+}
+
+.status-pill{
+    padding:10px 16px;
+    border-radius:999px;
+    background:rgba(255,255,255,.04);
+    border:1px solid rgba(255,255,255,.08);
+    display:flex;
+    align-items:center;
+    gap:10px;
+    backdrop-filter:blur(20px);
+    color:#dbeafe;
+    font-size:13px;
+}
+
+.dot{
+    width:8px;
+    height:8px;
+    border-radius:50%;
+    background:#22c55e;
+    box-shadow:
+        0 0 12px #22c55e;
+}
+
+.join-btn{
+    padding:10px 20px;
+    border-radius:999px;
+    text-decoration:none;
+    color:#fff;
+    font-weight:700;
+    font-size:14px;
+    background:
+        linear-gradient(135deg,#2563eb,#0ea5e9);
+    border:1px solid rgba(255,255,255,.08);
+    transition:.3s;
+}
+
+.join-btn:hover{
+    transform:translateY(-2px);
+    box-shadow:
+        0 10px 30px rgba(37,99,235,.36);
+}
+
+/* 新增：加入频道下方的两个 TG 搜索入口 */
+.search-links{
+    width:100%;
+    flex-basis:100%;
+    display:grid;
+    grid-template-columns:1fr;
+    gap:10px;
+}
+
+.search-link{
+    width:100%;
+    min-height:48px;
+    padding:12px 20px;
+    border-radius:999px;
+    text-decoration:none;
+    color:#fff;
+    font-weight:700;
+    font-size:14px;
+    background:
+        linear-gradient(135deg,#2563eb,#0ea5e9);
+    border:1px solid rgba(255,255,255,.08);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:8px;
+    transition:.3s;
+}
+
+.search-link:hover{
+    transform:translateY(-2px);
+    box-shadow:
+        0 10px 30px rgba(37,99,235,.36);
+}
+
+/* =========================
+   Hero
+========================= */
+.hero{
+    text-align:center;
+    margin-bottom:36px;
+    padding: 0 10px;
+}
+
+.hero-badge{
+    display:inline-flex;
+    align-items:center;
+    gap:8px;
+    padding:8px 18px;
+    border-radius:999px;
+    background:rgba(139,92,246,.12);
+    border:1px solid rgba(168,85,247,.24);
+    color:#e9d5ff;
+    font-size:13px;
+    font-weight:700;
+    margin-bottom:20px;
+    backdrop-filter:blur(20px);
+}
+
+.hero h1{
+    font-size: clamp(30px, 6.5vw, 64px);
+    line-height: 1.2;
+    font-weight: 900;
+    letter-spacing: -1.5px;
+    background:
+        linear-gradient(
+            to right,
+            #ffffff,
+            #dbeafe,
+            #a5b4fc
+        );
+    -webkit-background-clip:text;
+    -webkit-text-fill-color:transparent;
+}
+
+.hero p{
+    margin-top:16px;
+    color:#cbd5e1;
+    font-size: clamp(14px, 2vw, 18px);
+    line-height: 1.6;
+}
+
+/* =========================
+   广告位样式系统（商业升级）
+========================= */
+.ad-badge {
+    display: inline-block;
+    padding: 2px 6px;
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    border-radius: 4px;
+    background: var(--ad-gold);
+    color: #000;
+    margin-right: 8px;
+    vertical-align: middle;
+}
+
+/* 1. 顶部横幅广告（高转换率） */
+.ad-banner {
+    margin: -10px auto 36px;
+    padding: 12px 20px;
+    border-radius: 16px;
+    background: rgba(59,130,246,.06);
+    border: 1px solid rgba(59,130,246,.18);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-decoration: none;
+    transition: .3s ease;
+}
+.ad-banner:hover {
+    background: rgba(59,130,246,.12);
+    border-color: rgba(59,130,246,.35);
+    transform: translateY(-1px);
+}
+.ad-banner-content {
+    display: flex;
+    align-items: center;
+    font-size: 14px;
+    color: #e2e8f0;
+    text-align: left;
+}
+.ad-banner-content i {
+    color: #60a5fa;
+    margin-right: 8px;
+}
+.ad-banner-action {
+    font-size: 13px;
+    color: #60a5fa;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* 2. 中部推荐位广告 */
+.ad-middle {
+    margin: 32px 0;
+    padding: 16px;
+    border-radius: 20px;
+    background: var(--ad-gold-bg);
+    border: 1px dashed var(--ad-gold-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    text-decoration: none;
+    color: #fef08a;
+    font-size: 14px;
+    font-weight: 600;
+    transition: .3s;
+}
+.ad-middle:hover {
+    background: rgba(251, 191, 36, 0.1);
+    border-style: solid;
+}
+
+/* 3. 卡片内置赞助商广告 */
+.card-ad {
+    margin-top: 16px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    font-size: 12px;
+    text-align: left;
+    background: rgba(255,255,255,.03);
+    border: 1px solid rgba(255,255,255,.05);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-decoration: none;
+    color: var(--sub);
+    transition: .2s;
+}
+.card-ad:hover {
+    background: rgba(255,255,255,.07);
+    color: #fff;
+}
+.card-ad span {
+    display: flex;
+    align-items: center;
+}
+
+/* =========================
+   卡片（已重构缩小比例，提高信息密度）
+========================= */
+.cards{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:24px;
+    margin-bottom:12px;
+}
+
+.card{
+    position:relative;
+    background:var(--card-bg);
+    border:1px solid var(--card-border);
+    border-radius:24px; /* 34px -> 24px */
+    padding:24px 20px;  /* 34px 30px -> 24px 20px */
+    overflow:hidden;
+    backdrop-filter:blur(24px);
+    transition:.4s;
+    display:flex;
+    flex-direction:column;
+    justify-content:space-between;
+}
+
+.card:hover{
+    transform:translateY(-6px);
+    border-color:rgba(255,255,255,.16);
+}
+
+.card::before{
+    content:"";
+    position:absolute;
+    inset:0;
+    opacity:.14;
+    z-index:-1;
+}
+
+.card-blue::before{
+    background:
+        radial-gradient(circle at top,
+        rgba(59,130,246,.52),
+        transparent 55%);
+}
+
+.card-purple::before{
+    background:
+        radial-gradient(circle at top,
+        rgba(168,85,247,.52),
+        transparent 55%);
+}
+
+.card-green::before{
+    background:
+        radial-gradient(circle at top,
+        rgba(34,197,94,.46),
+        transparent 55%);
+}
+
+.icon-box{
+    width:68px;        /* 94px -> 68px */
+    height:68px;       /* 94px -> 68px */
+    border-radius:20px;/* 30px -> 20px */
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size:28px;    /* 40px -> 28px */
+    margin-bottom:18px;/* 28px -> 18px */
+    color:#fff;
+}
+
+.icon-blue{
+    background:linear-gradient(135deg,#2563eb,#60a5fa);
+    box-shadow:0 12px 30px rgba(37,99,235,.25);
+}
+
+.icon-purple{
+    background:linear-gradient(135deg,#7c3aed,#c084fc);
+    box-shadow:0 12px 30px rgba(124,58,237,.25);
+}
+
+.icon-green{
+    background:linear-gradient(135deg,#06b6d4,#22c55e);
+    box-shadow:0 12px 30px rgba(6,182,212,.25);
+}
+
+.card h2{
+    font-size:26px;     /* 40px -> 26px */
+    margin-bottom:10px;
+    font-weight:800;
+}
+
+.desc{
+    color:#cbd5e1;
+    line-height:1.6;
+    font-size:14px;    /* 16px -> 14px */
+    margin-bottom:20px;/* 30px -> 20px */
+    flex-grow:1; 
+}
+
+.main-btn{
+    width:100%;
+    height:50px;       /* 62px -> 50px */
+    border:none;
+    border-radius:14px;/* 18px -> 14px */
+    color:#fff;
+    font-size:15px;    /* 18px -> 15px */
+    font-weight:800;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:10px;
+    text-decoration:none;
+    transition:.3s;
+    margin-bottom:12px;
+}
+
+.main-btn:hover{
+    transform:translateY(-2px);
+}
+
+.btn-blue{
+    background:linear-gradient(135deg,#3b82f6,#2563eb);
+    box-shadow:0 8px 24px rgba(37,99,235,.25);
+}
+
+.btn-purple{
+    background:linear-gradient(135deg,#c084fc,#9333ea);
+    box-shadow:0 8px 24px rgba(147,51,234,.25);
+}
+
+.btn-green{
+    background:linear-gradient(135deg,#22c55e,#06b6d4);
+    box-shadow:0 8px 24px rgba(34,197,94,.25);
+}
+
+.tools{
+    display:flex;
+    gap:8px;
+}
+
+.tool-btn{
+    flex:1;
+    height:42px;       /* 52px -> 42px */
+    border-radius:12px;
+    border:1px solid rgba(255,255,255,.06);
+    background:rgba(255,255,255,.03);
+    color:#cbd5e1;
+    font-size:12px;    /* 13px -> 12px */
+    font-weight:700;
+    cursor:pointer;
+    transition:.25s;
+    white-space:nowrap;
+    padding:0 4px;
+}
+
+.tool-btn:hover{
+    background:rgba(255,255,255,.08);
+    color:#fff;
+}
+
+/* =========================
+   特性区
+========================= */
+.features{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:22px;
+    margin-top:10px;
+    margin-bottom:56px;
+}
+
+.feature{
+    background:rgba(255,255,255,.03);
+    border:1px solid rgba(255,255,255,.06);
+    border-radius:22px;
+    padding:24px 22px;
+    backdrop-filter:blur(20px);
+}
+
+.feature i{
+    font-size:24px;
+    margin-bottom:14px;
+}
+
+.feature h3{
+    font-size:18px;
+    margin-bottom:10px;
+}
+
+.feature p{
+    color:var(--sub);
+    line-height:1.7;
+    font-size:13px;
+}
+
+/* =========================
+   Footer
+========================= */
+.footer{
+    text-align:center;
+    color:var(--muted);
+    line-height:2.1;
+    font-size:14px;
+    padding-bottom:20px;
+}
+
+/* =========================
+   Toast
+========================= */
+.toast{
+    position:fixed;
+    bottom:30px;
+    left:50%;
+    transform:translateX(-50%) translateY(100px);
+    background:#fff;
+    color:#000;
+    padding:14px 26px;
+    border-radius:999px;
+    font-weight:700;
+    box-shadow:0 20px 50px rgba(0,0,0,.42);
+    opacity:0;
+    transition:.35s;
+    z-index:9999;
+}
+
+.toast.show{
+    transform:translateX(-50%) translateY(0);
+    opacity:1;
+}
+
+/* =========================
+   二维码弹窗组件样式
+========================= */
+.modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(4, 8, 22, 0.75);
+    backdrop-filter: blur(16px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: .3s ease;
+    z-index: 10000;
+}
+.modal-overlay.show {
+    opacity: 1;
+    pointer-events: auto;
+}
+.modal-card {
+    background: #0b1126;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 32px 24px;
+    border-radius: 28px;
+    text-align: center;
+    box-shadow: 0 25px 60px rgba(0,0,0,0.6);
+    max-width: 90%;
+    width: 320px;
+    transform: scale(0.85);
+    transition: .3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.modal-overlay.show .modal-card {
+    transform: scale(1);
+}
+.modal-card h3 {
+    margin-bottom: 20px;
+    font-size: 18px;
+    font-weight: 800;
+    color: #fff;
+}
+.qr-container {
+    background: #fff;
+    padding: 16px;
+    border-radius: 20px;
+    display: inline-block;
+    margin-bottom: 22px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+}
+.qr-container img {
+    display: block;
+    width: 180px;
+    height: 180px;
+}
+.close-modal-btn {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.08);
+    color: #cbd5e1;
+    padding: 12px 20px;
+    border-radius: 14px;
+    cursor: pointer;
+    font-weight: 700;
+    width: 100%;
+    transition: .2s;
+    font-size: 15px;
+}
+.close-modal-btn:hover {
+    background: rgba(255,255,255,0.12);
+    color: #fff;
+}
+
+/* =========================
+   响应式
+========================= */
+@media(max-width:1100px){
+    .cards{
+        grid-template-columns:1fr;
     }
-
-    return new Response("404 Not Found", { status: 404 });
-  }
-};
-
-// --- 3. 数据库封装 ---
-const safeParse = (str, fb = {}) => {
-  try {
-    return JSON.parse(str);
-  } catch {
-    return fb;
-  }
-};
-
-const sql = async (env, query, args = [], type = "run") => {
-  try {
-    const stmt = env.TG_BOT_DB.prepare(query).bind(...(Array.isArray(args) ? args : [args]));
-    return type === "run" ? await stmt.run() : await stmt[type]();
-  } catch (e) {
-    console.error(`SQL Fail [${query}]:`, e);
-    if (/^(INSERT|UPDATE|DELETE|REPLACE|ALTER|CREATE)\b/i.test(String(query).trimStart())) throw e;
-    return null;
-  }
-};
-
-const tryRun = async (env, query, args = []) => {
-  try {
-    const stmt = env.TG_BOT_DB.prepare(query).bind(...(Array.isArray(args) ? args : [args]));
-    return await stmt.run();
-  } catch (e) {
-    console.error(`SQL TryRun Fail [${query}]:`, e);
-    return null;
-  }
-};
-
-async function getCfg(k, env) {
-  if (!k) return "";
-  const now = Date.now();
-  const cacheValid = CACHE.ts > 0 && now - CACHE.ts < CACHE.ttl;
-  if (!cacheValid) {
-    const rows = await sql(env, "SELECT * FROM config", [], "all");
-    if (rows?.results) {
-      const next = Object.create(null);
-      for (const r of rows.results) next[r.key] = r.value;
-      CACHE.data = next;
-      CACHE.ts = now;
-    } else {
-      // 查询失败时不把空缓存标记为有效，避免短时间内持续返回错误默认值。
-      CACHE.ts = 0;
+    .features{
+        grid-template-columns:1fr;
     }
-  }
-
-  const envK = k.toUpperCase().replace(/_MSG|_Q|_A/, m => ({ _MSG: "_MESSAGE", _Q: "_QUESTION", _A: "_ANSWER" }[m]));
-  return CACHE.data[k] ?? (env[envK] || DEFAULTS[k] || "");
 }
 
-async function setCfg(k, v, env) {
-  await sql(env, "INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", [k, v]);
-  CACHE.ts = 0;
-}
-
-async function getUser(id, env) {
-  let u = await sql(env, "SELECT * FROM users WHERE user_id = ?", id, "first");
-  if (!u) {
-    try {
-      await sql(env, "INSERT OR IGNORE INTO users (user_id, user_state, user_info_json) VALUES (?, 'new', ?)", [id, "{}"]);
-    } catch {}
-    u = await sql(env, "SELECT * FROM users WHERE user_id = ?", id, "first");
-  }
-  if (!u) {
-    u = {
-      user_id: id,
-      user_state: "new",
-      is_blocked: 0,
-      block_count: 0,
-      topic_id: null,
-      user_info_json: "{}",
-      topic_creating: 0,
-      topic_create_ts: 0
-    };
-  }
-  u.is_blocked = !!u.is_blocked;
-  u.user_info = safeParse(u.user_info_json, {});
-  u.topic_creating = !!u.topic_creating;
-  u.topic_create_ts = u.topic_create_ts || 0;
-  return u;
-}
-
-
-// /start 专用用户读取：新用户使用 INSERT ... RETURNING，省去 INSERT 后再次 SELECT。
-// 其他消息仍走原 getUser，不改变其他处理流程。
-async function getUserForStart(id, env) {
-  let u = await sql(env, "SELECT * FROM users WHERE user_id = ?", id, "first");
-  if (!u) {
-    u = await sql(
-      env,
-      "INSERT OR IGNORE INTO users (user_id, user_state, user_info_json) VALUES (?, 'new', ?) RETURNING *",
-      [id, "{}"],
-      "first"
-    );
-    // 只有极少数并发首次创建时，INSERT OR IGNORE 才可能未返回记录。
-    if (!u) u = await sql(env, "SELECT * FROM users WHERE user_id = ?", id, "first");
-  }
-  if (!u) {
-    u = {
-      user_id: id,
-      user_state: "new",
-      is_blocked: 0,
-      block_count: 0,
-      topic_id: null,
-      user_info_json: "{}",
-      topic_creating: 0,
-      topic_create_ts: 0
-    };
-  }
-  u.is_blocked = !!u.is_blocked;
-  u.user_info = safeParse(u.user_info_json, {});
-  u.topic_creating = !!u.topic_creating;
-  u.topic_create_ts = u.topic_create_ts || 0;
-  return u;
-}
-
-async function updUser(id, data, env) {
-  const patch = data?.user_info && typeof data.user_info === "object" ? data.user_info : null;
-  const fields = { ...(data || {}) };
-  delete fields.user_info;
-
-  const allowed = new Set([
-    "user_state", "is_blocked", "block_count", "topic_id",
-    "user_info_json", "topic_creating", "topic_create_ts"
-  ]);
-  const keys = Object.keys(fields).filter(k => allowed.has(k));
-  const sets = [];
-  const values = [];
-
-  for (const key of keys) {
-    sets.push(`${key}=?`);
-    const value = fields[key];
-    values.push(typeof value === "boolean" ? (value ? 1 : 0) : value);
-  }
-  if (patch && Object.keys(patch).length) {
-    // SQLite json_patch 在数据库端原子合并，避免并发请求互相覆盖 user_info_json。
-    sets.push("user_info_json=json_patch(CASE WHEN json_valid(user_info_json) THEN user_info_json ELSE '{}' END, ?)");
-    values.push(JSON.stringify(patch));
-  }
-  if (!sets.length) return;
-  values.push(id);
-  await sql(env, `UPDATE users SET ${sets.join(",")} WHERE user_id=?`, values);
-}
-
-let DB_INIT_PROMISE = null;
-let DB_INIT_TS = 0;
-
-function ensureDbInit(env) {
-  if (!env.TG_BOT_DB) return Promise.reject(new Error("D1 binding TG_BOT_DB missing"));
-  const stale = DB_INIT_TS && Date.now() - DB_INIT_TS > 5 * 60 * 1000;
-  if (!DB_INIT_PROMISE || stale) {
-    DB_INIT_PROMISE = dbInit(env).then(() => {
-      DB_INIT_TS = Date.now();
-      return true;
-    }).catch(e => {
-      DB_INIT_PROMISE = null;
-      DB_INIT_TS = 0;
-      throw e;
-    });
-  }
-  return DB_INIT_PROMISE;
-}
-
-async function dbInit(env) {
-  if (!env.TG_BOT_DB) return;
-
-  const schema = [
-    `CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)`,
-    `CREATE TABLE IF NOT EXISTS users (
-      user_id TEXT PRIMARY KEY,
-      user_state TEXT DEFAULT 'new',
-      is_blocked INTEGER DEFAULT 0,
-      block_count INTEGER DEFAULT 0,
-      topic_id TEXT,
-      user_info_json TEXT DEFAULT '{}',
-      topic_creating INTEGER DEFAULT 0,
-      topic_create_ts INTEGER DEFAULT 0
-    )`,
-    `CREATE TABLE IF NOT EXISTS messages (
-      user_id TEXT,
-      message_id TEXT,
-      text TEXT,
-      date INTEGER,
-      PRIMARY KEY (user_id, message_id)
-    )`,
-    `CREATE INDEX IF NOT EXISTS idx_messages_date ON messages(date)`,
-    `CREATE INDEX IF NOT EXISTS idx_users_topic_id ON users(topic_id)`,
-    `CREATE TABLE IF NOT EXISTS processed_updates (
-      update_id TEXT PRIMARY KEY,
-      ts INTEGER
-    )`,
-    `CREATE INDEX IF NOT EXISTS idx_processed_updates_ts ON processed_updates(ts)`,
-    `CREATE TABLE IF NOT EXISTS ratelimits (
-      key TEXT PRIMARY KEY,
-      ts INTEGER,
-      count INTEGER
-    )`,
-    `CREATE INDEX IF NOT EXISTS idx_ratelimits_ts ON ratelimits(ts)`
-  ];
-
-  await env.TG_BOT_DB.batch(schema.map(q => env.TG_BOT_DB.prepare(q)));
-
-  await ensureUserColumns(env);
-  await ensureStartupConfig(env);
-}
-
-async function ensureUserColumns(env) {
-  const info = await sql(env, "PRAGMA table_info(users)", [], "all");
-  const cols = new Set((info?.results || []).map(r => r.name));
-  const required = {
-    topic_creating: "INTEGER DEFAULT 0",
-    topic_create_ts: "INTEGER DEFAULT 0"
-  };
-
-  for (const [name, ddl] of Object.entries(required)) {
-    if (cols.has(name)) continue;
-    try {
-      await sql(env, `ALTER TABLE users ADD COLUMN ${name} ${ddl}`);
-    } catch {}
-  }
-}
-
-async function ensureStartupConfig(env) {
-  try {
-    const migrated = await sql(env, "SELECT value FROM config WHERE key = ?", AI_BOOT_MIGRATION_KEY, "first");
-    if (!migrated) {
-      await setCfg("enable_ai_translation", "true", env);
-      const model = (await getCfg("ai_translation_model", env) || "").trim();
-      if (!model || LEGACY_AI_MODELS.has(model)) await setCfg("ai_translation_model", DEFAULT_AI_MODEL, env);
-      await setCfg(AI_BOOT_MIGRATION_KEY, new Date().toISOString(), env);
+@media(max-width:700px){
+    .topbar{
+        margin-bottom: 32px;
     }
-  } catch (e) {
-    console.warn("Startup config migration failed:", e?.message || e);
-  }
-}
-
-// --- 4. Telegram API（带重试退避） ---
-async function api(token, method, body) {
-  const maxRetries = 3;
-  const baseBackoff = [200, 500, 1200];
-  const totalWaitCapMs = 10000;
-  let waited = 0;
-
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    try {
-      const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-      });
-
-      const d = await r.json().catch(() => null);
-
-      if (r.status >= 500) throw new Error(`HTTP_${r.status}`);
-
-      if (!d || !d.ok) {
-        const errCode = d?.error_code || r.status || 0;
-
-        if (errCode === 429 && attempt < maxRetries) {
-          const retryAfterSec = Number(d?.parameters?.retry_after || 0);
-          const delayMs = Math.min(5000, Math.max(200, (retryAfterSec ? retryAfterSec * 1000 : baseBackoff[attempt] || 1200)));
-          if (waited + delayMs > totalWaitCapMs) break;
-          waited += delayMs;
-          await sleep(delayMs);
-          continue;
-        }
-
-        const desc = d?.description || `TG API Error (${errCode})`;
-        if (method !== "setMessageReaction") console.warn(`TG API Error [${method}]:`, desc);
-        throw new Error(desc);
-      }
-
-      return d.result;
-    } catch (e) {
-      if (attempt < maxRetries) {
-        const delayMs = baseBackoff[attempt] || 1200;
-        if (waited + delayMs > totalWaitCapMs) break;
-        waited += delayMs;
-        await sleep(delayMs);
-        continue;
-      }
-      if (method !== "setMessageReaction") console.warn(`TG API Fail [${method}]:`, e?.message || e);
-      throw e;
+    .topbar{
+        flex-direction:column;
+        gap:20px;
     }
-  }
-
-  throw new Error(`TG API Retry Exhausted: ${method}`);
-}
-
-async function apiForm(token, method, formData) {
-  const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: "POST",
-    body: formData
-  });
-  const d = await r.json().catch(() => null);
-  if (!d || !d.ok) throw new Error(d?.description || `TG API Error (${r.status})`);
-  return d.result;
-}
-
-// --- 5. Webhook 校验 / 幂等 / 限流 / 清理 ---
-function isTelegramWebhook(req, env) {
-  const secret = (env.TELEGRAM_WEBHOOK_SECRET || "").toString();
-  if (!secret) return false;
-  const hdr = req.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
-  return timingSafeEqualStr(hdr, secret);
-}
-
-function safeWaitUntil(ctx, p) {
-  try {
-    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
-    else p.catch(() => {});
-  } catch {
-    try {
-      p.catch(() => {});
-    } catch {}
-  }
-}
-
-function maybeCleanup(ctx, key, fn, minIntervalMs) {
-  const now = Date.now();
-  const last = CACHE.cleanup[key] || 0;
-  if (now - last < minIntervalMs) return;
-  CACHE.cleanup[key] = now;
-  safeWaitUntil(ctx, fn());
-}
-
-async function markUpdateOnce(update, env, ctx) {
-  try {
-    const uid = (update && (update.update_id ?? update.updateId))?.toString();
-    if (!uid) return true;
-
-    const now = Date.now();
-    const res = await tryRun(env, "INSERT OR IGNORE INTO processed_updates (update_id, ts) VALUES (?,?)", [uid, now]);
-    if (!res) {
-      throw new Error(`processed_updates insert failed for ${uid}`);
+    .top-actions{
+        width:100%;
+        flex-direction:column;
     }
-    const changes = res?.meta?.changes ?? res?.changes ?? 0;
-    if (!changes) return false;
-
-    if ((now % 97) === 7) {
-      maybeCleanup(ctx, "processed_updates_ts", async () => {
-        const cutoff = now - PROCESSED_UPDATES_TTL_MS;
-        await sql(env, "DELETE FROM processed_updates WHERE ts < ?", cutoff);
-      }, 60_000);
+    .status-pill,
+    .join-btn{
+        width:100%;
+        justify-content:center;
     }
-
-    return true;
-  } catch (e) {
-    console.error("Update idempotency check failed:", e?.message || e);
-    throw e;
-  }
-}
-
-async function bumpRateKey(env, key, now) {
-  const q = `
-    INSERT INTO ratelimits (key, ts, count) VALUES (?, ?, 1)
-    ON CONFLICT(key) DO UPDATE SET count = ratelimits.count + 1, ts = excluded.ts
-    RETURNING count
-  `;
-  const row = await sql(env, q, [key, now], "first");
-  const c = Number(row?.count || 0);
-  return c;
-}
-
-async function checkRateLimit(userId, env, ctx) {
-  const now = Date.now();
-  const uid = userId?.toString() || "";
-  if (!uid) return { allowed: true, retryAfterMs: 0 };
-
-  const userBucket = Math.floor(now / RATELIMIT_USER_WINDOW_MS);
-  const globalBucket = Math.floor(now / RATELIMIT_GLOBAL_WINDOW_MS);
-
-  const userKey = `u:${uid}:${userBucket}`;
-  const globalKey = `g:${globalBucket}`;
-
-  const uc = await bumpRateKey(env, userKey, now);
-  if (uc > RATELIMIT_USER_MAX) {
-    return { allowed: false, retryAfterMs: RATELIMIT_USER_WINDOW_MS };
-  }
-  const gc = await bumpRateKey(env, globalKey, now);
-
-  if ((now % 101) === 13) {
-    maybeCleanup(ctx, "ratelimits_ts", async () => {
-      const cutoff = now - RATELIMIT_CLEANUP_TTL_MS;
-      await sql(env, "DELETE FROM ratelimits WHERE ts < ?", cutoff);
-    }, 60_000);
-  }
-
-  if (gc > RATELIMIT_GLOBAL_MAX) return { allowed: false, retryAfterMs: RATELIMIT_GLOBAL_WINDOW_MS };
-  if (uc > RATELIMIT_USER_MAX) return { allowed: false, retryAfterMs: RATELIMIT_USER_WINDOW_MS };
-
-  return { allowed: true, retryAfterMs: 0 };
-}
-
-async function checkSubmitRateLimit(req, env, ctx, uidMaybe) {
-  const now = Date.now();
-  const ip = (req.headers.get("CF-Connecting-IP") || req.headers.get("X-Forwarded-For") || "").split(",")[0].trim() || "0.0.0.0";
-  const bucket = Math.floor(now / SUBMIT_RL_WINDOW_MS);
-
-  if (!uidMaybe) {
-    const ipKey = `s:ip:${ip}:${bucket}`;
-    const ipCount = await bumpRateKey(env, ipKey, now);
-    if (ipCount > SUBMIT_RL_IP_MAX) return { allowed: false, reason: "ip" };
-  } else {
-    const uKey = `s:u:${uidMaybe}:${bucket}`;
-    const uCount = await bumpRateKey(env, uKey, now);
-    if (uCount > SUBMIT_RL_UID_MAX) return { allowed: false, reason: "uid" };
-  }
-
-  if ((now % 103) === 19) {
-    maybeCleanup(ctx, "ratelimits_ts", async () => {
-      const cutoff = now - RATELIMIT_CLEANUP_TTL_MS;
-      await sql(env, "DELETE FROM ratelimits WHERE ts < ?", cutoff);
-    }, 60_000);
-  }
-
-  return { allowed: true };
-}
-
-function maybeCleanupMessages(env, ctx) {
-  const now = Date.now();
-  if ((now % 131) !== 11) return;
-  maybeCleanup(ctx, "messages_ts", async () => {
-    const cutoffSec = Math.floor(now / 1000) - MESSAGES_TTL_DAYS * 86400;
-    await sql(env, "DELETE FROM messages WHERE date < ?", cutoffSec);
-  }, 10 * 60_000);
-}
-
-// --- 6. 主 update 分发 ---
-async function handleUpdate(update, env, ctx) {
-  const msg = update.message || update.edited_message;
-  if (!msg) return update.callback_query ? handleCallback(update.callback_query, env) : null;
-
-  if (update.edited_message && msg.chat.type === "private") return handleEdit(msg, env);
-  if (msg.chat.type === "private") await handlePrivate(msg, env, ctx);
-  else if (msg.chat.id.toString() === env.ADMIN_GROUP_ID) await handleAdminReply(msg, env);
-}
-
-// --- 7. 管理员集合（Set 精确匹配） ---
-function parseIdsToSet(str) {
-  return new Set(
-    (str || "")
-      .toString()
-      .split(/[,，]/)
-      .map(s => s.trim())
-      .filter(Boolean)
-  );
-}
-
-async function getAdminSets(env) {
-  const now = Date.now();
-  if (CACHE.admin.ts && now - CACHE.admin.ts < CACHE.admin.ttl && CACHE.admin.primarySet.size) {
-    return { primary: CACHE.admin.primarySet, auth: CACHE.admin.authSet };
-  }
-
-  const primary = parseIdsToSet(env.ADMIN_IDS || "");
-  const authList = await getJsonCfg("authorized_admins", env);
-  const auth = new Set([...primary, ...((Array.isArray(authList) ? authList : []).map(x => x.toString()))]);
-
-  CACHE.admin.ts = now;
-  CACHE.admin.primarySet = primary;
-  CACHE.admin.authSet = auth;
-
-  return { primary, auth };
-}
-
-async function isPrimaryAdmin(id, env) {
-  const sets = await getAdminSets(env);
-  return sets.primary.has(id.toString());
-}
-
-async function isAuthAdmin(id, env) {
-  const sets = await getAdminSets(env);
-  return sets.auth.has(id.toString());
-}
-
-// --- 8. 私聊处理（方案 S） ---
-async function handlePrivate(msg, env, ctx) {
-  const id = msg.chat.id.toString();
-  const text = msg.text || "";
-  const isStart = text.startsWith("/start");
-
-  // ✅ 修复：屏蔽必须生效（不再 /start 自愈解封）
-  // 先取用户，保证 block 生效是 DB 真实状态
-  const u0 = isStart ? await getUserForStart(id, env) : await getUser(id, env);
-  if (u0.is_blocked && !(await isAuthAdmin(id, env))) {
-    // 降噪：10 秒内只提示一次
-    const bk = `blocked_notice:${id}`;
-    if (!CACHE.locks.has(bk)) {
-      CACHE.locks.add(bk);
-      setTimeout(() => CACHE.locks.delete(bk), 10000);
-      api(env.BOT_TOKEN, "sendMessage", {
-        chat_id: id,
-        text: "🚫 您已被管理员屏蔽，无法发送消息。如有误判请联系管理员解除。"
-      }).catch(() => {});
+    .hero{
+        margin-bottom:32px;
     }
-    return;
-  }
-
-  // 限流（非管理员）
-  if (!(await isAuthAdmin(id, env))) {
-    const rl = await checkRateLimit(id, env, ctx);
-    if (!rl.allowed) {
-      const warnKey = `rlwarn:${id}`;
-      if (!CACHE.locks.has(warnKey)) {
-        CACHE.locks.add(warnKey);
-        setTimeout(() => CACHE.locks.delete(warnKey), 10000);
-        api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: "⏳ 请求过于频繁，请稍后再试。" }).catch(() => {});
-      }
-      return;
+    .hero-badge{
+        margin-bottom:16px;
     }
-  }
-
-  // ✅ 新增：Primary Admin 私聊命令 /reset <id>
-  if (text.startsWith("/reset") && (await isPrimaryAdmin(id, env))) {
-    const parts = text.trim().split(/\s+/);
-    const target = (parts[1] || "").trim();
-    if (!target || !/^\d+$/.test(target)) {
-      return api(env.BOT_TOKEN, "sendMessage", {
-        chat_id: id,
-        text: "用法：/reset <user_id>\n示例：/reset 123456789"
-      });
+    .card h2{
+        font-size:24px;
     }
-    await forceResetUserVerify(target, env);
-    // 通知目标用户（失败静默）
-    api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: target,
-      text: "⚠️ 管理员要求您重新验证。\n请发送 /start 重新完成验证流程。"
-    }).catch(() => {});
-    return api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: `✅ 已重置用户 ${target} 的验证状态。` });
-  }
-
-  // 管理员命令优先
-  if (isStart) {
-    if (await isPrimaryAdmin(id, env)) {
-      if (ctx) ctx.waitUntil(registerCommands(env));
-      return handleAdminConfig(id, null, "menu", null, null, env);
+    .features{
+        gap:18px;
     }
-  }
-
-  if (text === "/help" && (await isAuthAdmin(id, env))) {
-    return api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: id,
-      text: "ℹ️ <b>帮助</b>\n• 回复消息即对话\n• /start 打开面板\n• /receipt 开关送达 👍 提示\n• /reset <id> 重置用户验证(仅主管理员)",
-      parse_mode: "HTML"
-    });
-  }
-
-  // 继续使用 u0，避免重复读
-  const u = u0;
-
-  if (isReceiptCommand(text)) {
-    return toggleReceiptNotice(id, u, env);
-  }
-
-  // 管理员免验证
-  if (await isAuthAdmin(id, env)) {
-    if (u.user_state !== "verified") await updUser(id, { user_state: "verified" }, env);
-  }
-
-  // 管理员状态机输入
-  if (await isPrimaryAdmin(id, env)) {
-    const stateStr = await getCfg(`admin_state:${id}`, env);
-    if (stateStr) {
-      const state = safeParse(stateStr);
-      if (["input", "import_config"].includes(state.action)) return handleAdminInput(id, msg, state, env);
+    .ad-banner {
+        flex-direction: column;
+        gap: 10px;
+        text-align: center;
     }
-  }
-
-  // 验证拦截
-  const verifyOn = await getBool("enable_verify", env);
-  const qaOn = await getBool("enable_qa_verify", env);
-
-  if (u.user_state !== "verified" && (verifyOn || qaOn)) {
-    if (u.user_state === "pending_verification" && text) return verifyAnswer(id, text, env);
-    return sendStart(id, msg, env, u);
-  }
-
-  // 已验证：/start 不再触发验证；也不创建话题（方案 S）
-  if (isStart) {
-    return sendVerifiedNotice(id, u, env);
-  }
-
-  await handleVerifiedMsg(msg, u, env, ctx);
-}
-
-// ✅ 强制重置用户验证状态（不解封、不改 topic_id）
-async function forceResetUserVerify(userId, env) {
-  const uid = userId.toString();
-  // 清掉 nonce 并回到 new
-  // user_info_json 是 JSON 字符串：用 mergeUserInfo 方式安全更新
-  await updUser(uid, {
-    user_state: "new",
-    user_info: { verify_nonce: "", verify_nonce_ts: 0 }
-  }, env);
-}
-
-async function sendVerifiedNotice(id, u, env) {
-  const receiptOn = await getReceiptNoticeEnabled(u, env);
-  return api(env.BOT_TOKEN, "sendMessage", {
-    chat_id: id,
-    text: getVerifiedNoticeText(u, receiptOn),
-    parse_mode: "HTML",
-    reply_markup: getUserReceiptKB(receiptOn)
-  });
-}
-
-function getVerifiedNoticeText(u, receiptOn) {
-  const base = u.topic_id ? "✅ <b>会话已连接</b>\n您可以直接发送消息，管理员会收到。" : "✅ 已验证。\n请直接发送消息以联系管理员。";
-  return `${base}\n\n👍 送达提示: ${receiptOn ? "已开启" : "已关闭"}`;
-}
-
-function isReceiptCommand(text) {
-  return /^\/receipt(?:@\w+)?(?:\s|$)/i.test((text || "").trim());
-}
-
-async function getReceiptNoticeEnabled(u, env) {
-  if (typeof u?.user_info?.receipt_enabled === "boolean") return u.user_info.receipt_enabled;
-  return (await getCfg("receipt_default_enabled", env)) !== "false";
-}
-
-async function toggleReceiptNotice(id, u, env) {
-  const enabled = !(await getReceiptNoticeEnabled(u, env));
-  await updUser(id, { user_info: { receipt_enabled: enabled } }, env);
-  return api(env.BOT_TOKEN, "sendMessage", {
-    chat_id: id,
-    text: enabled ? "✅ 消息送达 👍 提示已开启。" : "🔕 消息送达 👍 提示已关闭。",
-    parse_mode: "HTML",
-    reply_markup: getUserReceiptKB(enabled)
-  });
-}
-
-function getUserReceiptKB(receiptOn) {
-  return {
-    inline_keyboard: [[{ text: receiptOn ? "🔕 关闭 👍 提示" : "👍 开启送达提示", callback_data: `receipt_me:${!receiptOn}` }]]
-  };
-}
-
-async function getReceiptStats(env) {
-  const defaultOn = (await getCfg("receipt_default_enabled", env)) !== "false";
-  const rows = await sql(env, "SELECT user_info_json FROM users", [], "all");
-  const stats = { defaultOn, total: 0, explicitOn: 0, explicitOff: 0, inherit: 0 };
-
-  for (const row of rows?.results || []) {
-    stats.total++;
-    const info = safeParse(row.user_info_json || "{}", {});
-    if (info.receipt_enabled === true) stats.explicitOn++;
-    else if (info.receipt_enabled === false) stats.explicitOff++;
-    else stats.inherit++;
-  }
-
-  return stats;
-}
-
-async function setReceiptForAllUsers(env, enabled) {
-  const value = enabled ? "true" : "false";
-  const result = await sql(
-    env,
-    `UPDATE users
-     SET user_info_json = json_set(
-       CASE WHEN json_valid(user_info_json) THEN user_info_json ELSE '{}' END,
-       '$.receipt_enabled', json(?)
-     )`,
-    value
-  );
-  return Number(result?.meta?.changes ?? result?.changes ?? 0);
-}
-
-// 为每位用户独立生成随机四则题；仅使用 +、-、×，答案保证在 0-9。
-function makeRandomVerifyQuestion() {
-  const ops = ["+", "-", "×"];
-  const op = ops[Math.floor(Math.random() * ops.length)];
-  let a, b, answer;
-
-  if (op === "+") {
-    a = 1 + Math.floor(Math.random() * 8); // 1-8
-    b = 1 + Math.floor(Math.random() * (9 - a)); // 保证和不超过 9
-    answer = a + b;
-  } else if (op === "-") {
-    a = 1 + Math.floor(Math.random() * 9); // 1-9
-    b = Math.floor(Math.random() * a); // 0 到 a-1，结果不超过 9
-    answer = a - b;
-  } else {
-    a = 1 + Math.floor(Math.random() * 3); // 1-3
-    b = 1 + Math.floor(Math.random() * Math.floor(9 / a));
-    answer = a * b; // 乘积不超过 9
-  }
-
-  return { question: `${a} ${op} ${b} = ?`, answer: String(answer) };
-}
-
-// --- 9. Start 流程（确保验证弹出 + nonce） ---
-async function sendStart(id, msg, env, u) {
-  // u 由 handlePrivate 已经读取并完成封禁检查，避免重复查询用户。
-  if (!u) u = await getUserForStart(id, env);
-
-  // 若用户被屏蔽（保险校验）
-  if (u.is_blocked && !(await isAuthAdmin(id, env))) {
-    return api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: id,
-      text: "🚫 您已被管理员屏蔽，无法使用本 Bot。"
-    }).catch(() => {});
-  }
-
-  if (u.user_state === "verified") {
-    return sendVerifiedNotice(id, u, env);
-  }
-
-  // 已有验证题时不再重复发送。旧版遗留的 verification_starting 允许重新抢占，避免卡住。
-  if (u.user_state === "pending_verification") return;
-
-  // 配置读取提前：getCfg 会一次加载 config 表，后续读取可直接命中缓存。
-  const welcomeRaw = await getCfg("welcome_msg", env);
-  const qaOn = await getBool("enable_qa_verify", env);
-  const challenge = qaOn ? makeRandomVerifyQuestion() : null;
-
-  // 用一次 D1 条件更新同时完成并发抢占和最终验证状态写入，
-  // 替代“先写 verification_starting、再读旧 JSON、再 UPDATE”的多次往返。
-  const nextState = qaOn ? "pending_verification" : "verified";
-  const infoPatch = qaOn
-    ? {
-        verify_nonce: "",
-        verify_nonce_ts: 0,
-        verify_question: challenge.question,
-        verify_answer: challenge.answer
-      }
-    : null;
-  const claim = infoPatch
-    ? await tryRun(
-        env,
-        `UPDATE users
-         SET user_state=?, user_info_json=json_patch(COALESCE(user_info_json,'{}'), ?)
-         WHERE user_id=? AND user_state NOT IN ('verified','pending_verification')`,
-        [nextState, JSON.stringify(infoPatch), id]
-      )
-    : await tryRun(
-        env,
-        `UPDATE users SET user_state=?
-         WHERE user_id=? AND user_state NOT IN ('verified','pending_verification')`,
-        [nextState, id]
-      );
-
-  const claimed = (claim?.meta?.changes ?? claim?.changes ?? 0) === 1;
-  if (!claimed) {
-    const latest = await getUser(id, env);
-    if (latest.user_state === "verified") return sendVerifiedNotice(id, latest, env);
-    return;
-  }
-
-  const name = escapeHTML(msg.from.first_name || "User");
-  let media = null;
-  let txt = welcomeRaw;
-  try {
-    if (welcomeRaw.trim().startsWith("{")) {
-      media = safeParse(welcomeRaw, null);
-      if (media) txt = media.caption || "";
+    .ad-banner-content {
+        text-align: center;
     }
-  } catch {}
-  txt = txt.replace(/{name}|{user}/g, name);
-
-  const questionText = challenge
-    ? "❓ <b>安全问题验证</b>\n请回答以下随机算术题：\n\n<code>" + challenge.question + "</code>"
-    : "";
-
-  if (media && media.type) {
-    // 媒体欢迎语尽量合并验证题到 caption，减少一次 Telegram API 往返。
-    const combinedCaption = questionText ? `${txt}\n\n${questionText}` : txt;
-    if (combinedCaption.length <= 1024) {
-      try {
-        await api(env.BOT_TOKEN, `send${media.type.charAt(0).toUpperCase() + media.type.slice(1)}`, {
-          chat_id: id,
-          [media.type]: media.file_id,
-          caption: combinedCaption,
-          parse_mode: "HTML"
-        });
-      } catch {
-        await api(env.BOT_TOKEN, "sendMessage", {
-          chat_id: id,
-          text: combinedCaption,
-          parse_mode: "HTML"
-        });
-      }
-    } else {
-      try {
-        await api(env.BOT_TOKEN, `send${media.type.charAt(0).toUpperCase() + media.type.slice(1)}`, {
-          chat_id: id,
-          [media.type]: media.file_id,
-          caption: txt,
-          parse_mode: "HTML"
-        });
-      } catch {
-        await api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: txt, parse_mode: "HTML" });
-      }
-      if (questionText) {
-        await api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: questionText, parse_mode: "HTML" });
-      }
-    }
-  } else {
-    // 纯文本欢迎语与验证题合并为一条消息，减少一次 Telegram API 往返。
-    const combinedText = questionText ? `${txt}\n\n${questionText}` : txt;
-    await api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: id,
-      text: combinedText,
-      parse_mode: "HTML"
-    });
-  }
-
-  if (!qaOn) {
-    await sendVerifiedNotice(id, { ...u, user_state: "verified" }, env);
-  }
 }
+</style>
+</head>
+
+<body>
+
+<div class="planet-left"></div>
+
+<div class="planet-right">
+    <div class="ring"></div>
+</div>
+
+<div class="container">
+
+    <div class="topbar">
+        <div class="brand">
+            <div class="brand-logo">
+                <i class="fa-solid fa-paper-plane"></i>
+            </div>
+            <div class="brand-text">
+                <h2>Global Access</h2>
+                <p>免费 · 稳定 · 自由</p>
+            </div>
+        </div>
+
+        <div class="top-actions">
+            <div class="status-pill">
+                <div class="dot"></div>
+                服务状态：正常
+            </div>
+            <a
+              href="https://t.me/clashv8"
+              class="join-btn"
+              target="_blank"
+            >
+                <i class="fa-brands fa-telegram"></i>
+                加入频道
+            </a>
+
+            <!-- 新增的两个 TG 搜索引擎入口 -->
+            <div class="search-links">
+                <a
+                  href="https://t.me/kuai?start=a_3VAOFJJ"
+                  class="search-link"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    TG 搜索引擎 → 快搜
+                </a>
+                <a
+                  href="https://t.me/haisou?start=a_8422734400"
+                  class="search-link"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    TG 搜索引擎 → 海搜
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div class="hero">
+        <div class="hero-badge">
+            <i class="fa-solid fa-bolt"></i>
+            长期维护 · 免费订阅
+        </div>
+        <h1>
+            全球网络 自由畅通
+        </h1>
+        <p>
+            支持 Clash / Shadowrocket 一键导入
+        </p>
+    </div>
+
+    <a href="https://t.me/zmxooxc" target="_blank" class="ad-banner" onclick="trackAdClick('top-banner')">
+        <div class="ad-banner-content">
+            <span class="ad-badge">Sponsor</span>
+            <i class="fa-solid fa-xs fa-circle-info"></i>
+            <span> 网站广告招租</span>
+        </div>
+        <div class="ad-banner-action">
+            立即前往 <i class="fa-solid fa-arrow-right"></i>
+        </div>
+    </a>
+
+    <div class="cards">
+        <div class="card card-blue">
+            <div>
+                <div class="icon-box icon-blue">
+                    <i class="fa-solid fa-cat"></i>
+                </div>
+                <h2>Clash</h2>
+                <div class="desc">
+                    免费 Clash 节点订阅<br>
+                    支持 Meta / Mihomo<br>
+                    多平台客户端通用
+                </div>
+            </div>
+            <div>
+                <a
+                  class="main-btn btn-blue"
+                  href="clash://install-config?url=https%3A%2F%2Ftian.zmxoo.xyz%2Fsubapi"
+                >
+                    <i class="fa-solid fa-rocket"></i>
+                    一键导入订阅
+                </a>
+                <div class="tools">
+                    <button class="tool-btn" onclick="copyText('https://tian.zmxoo.xyz/subapi')">复制订阅</button>
+                    <button class="tool-btn" onclick="showQR('Clash 订阅二维码', 'https://tian.zmxoo.xyz/subapi')">扫码导入</button>
+                </div>
+                <a href="https://t.me/clashv8" target="_blank" class="card-ad" onclick="trackAdClick('clash-inner-ad')">
+                    <span><span class="ad-badge" style="transform: scale(0.95);">广告</span>云际全专线 4k 极速秒开</span>
+                    <i class="fa-solid fa-angle-right"></i>
+                </a>
+            </div>
+        </div>
+
+        <div class="card card-purple">
+            <div>
+                <div class="icon-box icon-purple">
+                    <i class="fa-solid fa-rocket"></i>
+                </div>
+                <h2>Shadowrocket</h2>
+                <div class="desc">
+                    免费小火箭订阅<br>
+                    iOS 一键快速导入<br>
+                    扫码即可连接使用
+                </div>
+            </div>
+            <div>
+                <a
+                  class="main-btn btn-purple"
+                  href="sub://https://tian.zmxoo.xyz/linkapi"
+                >
+                    <i class="fa-solid fa-paper-plane"></i>
+                    一键导入订阅
+                </a>
+                <div class="tools">
+                    <button class="tool-btn" onclick="copyText('https://tian.zmxoo.xyz/linkapi')">复制订阅</button>
+                    <button class="tool-btn" onclick="showQR('小火箭订阅二维码', 'sub://https://tian.zmxoo.xyz/linkapi')">扫码导入</button>
+                </div>
+                <a href="https://id88888888.com" target="_blank" class="card-ad" onclick="trackAdClick('rocket-inner-ad')">
+                    <span><span class="ad-badge" style="transform: scale(0.95);">特惠</span>小火箭免费共享ID</span>
+                    <i class="fa-solid fa-angle-right"></i>
+                </a>
+            </div>
+        </div>
+
+        <div class="card card-green">
+            <div>
+                <div class="icon-box icon-green">
+                    <i class="fa-brands fa-telegram"></i>
+                </div>
+                <h2>Telegram</h2>
+                <div class="desc">
+                    最新节点更新通知<br>
+                    用户交流与技术讨论群组<br>
+                    订阅异常实时通知
+                </div>
+            </div>
+            <div>
+                <a
+                  class="main-btn btn-green"
+                  href="https://t.me/clashv8"
+                  target="_blank"
+                >
+<i class="fa-brands fa-telegram"></i>
+    进入 Telegram 社区
+</a>
+
+<div class="tools" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;">
+    <button class="tool-btn" style="width: 100%; height: 42px;" onclick="window.open('https://t.me/clashv8', '_blank')">加入频道</button>
+    <button class="tool-btn" style="width: 100%; height: 42px;" onclick="window.location.href='tg://resolve?domain=clashv8'">打开频道</button>
+</div>
+
+<!-- 群聊部分（布局保持与频道下方广告栏一致） -->
+<div class="tools" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 10px;">
+    <button class="tool-btn" style="width: 100%; height: 42px;" onclick="window.open('https://t.me/zmxoox', '_blank')">加入群聊</button>
+    <button class="tool-btn" style="width: 100%; height: 42px;" onclick="window.location.href='tg://resolve?domain=zmxoox'">打开群聊</button>
+</div>
+
+<a href="https://t.me/clashv8" target="_blank" class="card-ad" onclick="trackAdClick('tg-inner-ad')" style="display: flex; align-items: center; justify-content: space-between; margin-top: 10px; text-decoration: none;">
+    <span><span class="ad-badge" style="transform: scale(0.95);">推荐</span>大厂 ChatGPT 镜像站免翻直连</span>
+    <i class="fa-solid fa-angle-right"></i>
+</a>
+            </div>
+        </div>
+    </div>
+
+    <a href="https://t.me/zmxooxc" target="_blank" class="ad-middle" onclick="trackAdClick('middle-text-ad')">
+        <span class="ad-badge">🔥 热门推荐</span> 长期招募各梯队优质赞助商 / 机场主挂载本位，商务合作请联系 TG 频道主。
+    </a>
+
+    <div class="features">
+        <div class="feature">
+            <i class="fa-solid fa-shield-halved" style="color: #60a5fa;"></i>
+            <h3>长期维护</h3>
+            <p>
+                公益免费订阅<br>
+                持续更新节点配置
+            </p>
+        </div>
+        <div class="feature">
+            <i class="fa-solid fa-globe" style="color: #c084fc;"></i>
+            <h3>全球覆盖</h3>
+            <p>
+                多地区节点接入<br>
+                自动规则分流
+            </p>
+        </div>
+        <div class="feature">
+            <i class="fa-solid fa-bolt" style="color: #34d399;"></i>
+            <h3>一键导入</h3>
+            <p>
+                支持 Clash / 小火箭<br>
+                多平台快速连接
+            </p>
+        </div>
+    </div>
+
+    <div style="max-width: 860px; margin: 0 auto 50px; padding: 0 20px; text-align: center; color: var(--sub); font-size: 14px; line-height: 1.9;">
+        <h3 style="color: #cbd5e1; font-size: 16px; margin-bottom: 12px; font-weight: 700;">为什么选择 Global Access 公益订阅？</h3>
+        <p style="margin-bottom: 12px;">对于从事<strong>独立开发 (Indie Hacker)</strong>、<strong>学术研究</strong>以及需要频繁使用 <strong>ChatGPT 等前沿 AI 工具</strong>的用户而言，一个稳定、低延迟的全球 network 环境是核心生产力。在寻找可用节点的网络环境中，许多人经常遭遇配置失效或高昂费用的困扰。</p>
+        <p>Global Access 致力于提供长期免费的公益网络路由支持。无论您使用的是 <strong>Clash (Meta/Mihomo)</strong> 还是 <strong>Shadowrocket (小火箭)</strong>，只需一键点击或扫码导入，即可轻松获取更新的节点配置。我们希望帮助您打破信息壁垒，让获取全球资讯、流媒体访问和前沿技术查阅变得更加自由畅通。</p>
+    </div>
+
+    <div class="footer">
+        © 2026 Global Access<br>
+        免费订阅 · 公益共享 · 长期维护<br>
+        仅供网络技术交流学习使用<br>
+        请遵守当地法律法规
+    </div>
+</div>
+
+<div id="toast" class="toast">
+    复制成功
+</div>
+
+<div id="qrModal" class="modal-overlay" onclick="closeQR()">
+    <div class="modal-card" onclick="event.stopPropagation()">
+        <h3 id="qrTitle">订阅二维码</h3>
+        <div class="qr-container">
+            <img id="qrImage" src="" alt="二维码加载中...">
+        </div>
+        <button class="close-modal-btn" onclick="closeQR()">关闭</button>
+    </div>
+</div>
 
-// --- 10. 已验证用户逻辑 ---
-async function handleVerifiedMsg(msg, u, env, ctx) {
-  const id = u.user_id;
-
-  // 保险：若中途被屏蔽（并发情况下），直接终止
-  if (u.is_blocked && !(await isAuthAdmin(id, env))) return;
-
-  const text = msg.text || msg.caption || "";
-  await enrichUserProfileFromMessage(msg, u, env);
-
-  // A. 屏蔽词检测（ReDoS 缓解）
-  if (text) {
-    const kws = await getJsonCfg("block_keywords", env);
-    const hit = (Array.isArray(kws) ? kws : []).some(k => safeRegexTest(k, text));
-    if (hit) {
-      const c = u.block_count + 1;
-      const max = parseInt(await getCfg("block_threshold", env), 10) || 5;
-      await updUser(id, { block_count: c, is_blocked: c >= max }, env);
-
-      if (c >= max) {
-        await manageBlacklist(env, u, msg.from, true);
-        return api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: "❌ 您已被系统自动封禁" });
-      }
-      return api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: `⚠️ 含有违禁词，请勿发送 (${c}/${max})` });
-    }
-  }
-
-  // B. 类型过滤
-  const matchedTypes = MSG_TYPES.filter(t => t.check(msg));
-  if (!(await isAuthAdmin(id, env))) {
-    for (const t of matchedTypes) {
-      const extraKey = typeof t.extra === "function" ? t.extra(msg) : "";
-      const enabled = await getBool(t.key, env) && (!extraKey || await getBool(extraKey, env));
-      if (!enabled) {
-        return api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: `⚠️ 系统不接收 ${t.name}` });
-      }
-    }
-  }
-
-  // C. 自动回复
-  if (text) {
-    const rules = await getJsonCfg("keyword_responses", env);
-    const match = (Array.isArray(rules) ? rules : []).find(r => r && safeRegexTest(r.keywords, text));
-    if (match) api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: match.response }).catch(() => {});
-  }
-
-  // D. 忙碌回复
-  if (await getBool("busy_mode", env)) {
-    const now = Date.now();
-    if (now - (u.user_info.last_busy_reply || 0) > 300000) {
-      api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: "🌙 " + (await getCfg("busy_msg", env)) }).catch(() => {});
-      await updUser(id, { user_info: { last_busy_reply: now } }, env);
-    }
-  }
-
-  // E. 转发
-  if (msg.media_group_id) return handleMediaGroupMsg(msg, u, env, ctx);
-  await relayToTopic(msg, u, env, ctx);
-}
-
-// --- 11. 转发到话题（D1 分布式幂等 + 指数退避轮询） ---
-async function relayToTopic(msg, u, env, ctx) {
-  const uid = u.user_id;
-
-  // 保险：若中途被屏蔽（并发情况下），直接终止
-  if (u.is_blocked && !(await isAuthAdmin(uid, env))) return;
-
-  const { tid, uMeta } = await ensureRelayTopic(msg, u, env);
-  if (!tid) return;
-
-  let relaySuccess = false;
-  let relayFailureDetail = "";
-  if (isHiddenForwardSource(msg)) {
-    try {
-      relaySuccess = await copyHiddenForwardToTopic(env, msg, tid);
-    } catch (hiddenErr) {
-      relayFailureDetail = hiddenErr?.message || String(hiddenErr);
-      console.error("Hidden Forward Relay Failed:", hiddenErr);
-    }
-  } else {
-  try {
-    await api(env.BOT_TOKEN, "forwardMessage", {
-      chat_id: env.ADMIN_GROUP_ID,
-      from_chat_id: uid,
-      message_id: msg.message_id,
-      message_thread_id: tid
-    });
-    relaySuccess = true;
-  } catch {
-    try {
-      const extra = {};
-      if (msg.caption) extra.caption = msg.caption;
-      await api(env.BOT_TOKEN, "copyMessage", {
-        chat_id: env.ADMIN_GROUP_ID,
-        from_chat_id: uid,
-        message_id: msg.message_id,
-        message_thread_id: tid,
-        ...extra
-      });
-      relaySuccess = true;
-    } catch (cpErr) {
-      console.error("Copy Failed:", cpErr);
-      try {
-        relaySuccess = await sendManualRelayFallback(env, msg, tid, cpErr);
-      } catch (manualErr) {
-        relayFailureDetail = manualErr?.message || String(manualErr);
-        console.error("Manual Relay Fallback Failed:", manualErr);
-        if (isThreadMissingError(manualErr)) {
-          await updUser(uid, { topic_id: null }, env);
-          return api(env.BOT_TOKEN, "sendMessage", { chat_id: uid, text: "⚠️ 会话已过期，请重发" });
-        }
-      }
-
-      if (!relaySuccess && isThreadMissingError(cpErr)) {
-        relayFailureDetail = cpErr?.message || String(cpErr);
-        await updUser(uid, { topic_id: null }, env);
-        return api(env.BOT_TOKEN, "sendMessage", { chat_id: uid, text: "⚠️ 会话已过期，请重发" });
-      }
-    }
-  }
-  }
-
-  if (relaySuccess) {
-    const dk = `delivered:${uid}:${msg.message_id}`;
-    if ((await getReceiptNoticeEnabled(u, env)) && !CACHE.locks.has(dk)) {
-      CACHE.locks.add(dk);
-      setTimeout(() => CACHE.locks.delete(dk), 20000);
-      markDelivered(env, uid, msg.message_id);
-    }
-
-    if (msg.text) {
-      try {
-        await sql(env, "INSERT OR REPLACE INTO messages (user_id, message_id, text, date) VALUES (?,?,?,?)", [
-          uid,
-          msg.message_id,
-          msg.text,
-          msg.date
-        ]);
-      } catch {}
-      maybeCleanupMessages(env, ctx);
-    }
-
-    await Promise.allSettled([handleInbox(env, msg, u, tid, uMeta), handleBackup(msg, uMeta, env), maybeSendTranslation(env, msg, tid)]);
-  } else {
-    await notifyRelayFailure(env, uid, tid, relayFailureDetail || "unknown relay failure");
-  }
-}
-
-async function ensureRelayTopic(msg, u, env) {
-  const uid = u.user_id;
-  const uMeta = getUMeta(msg.from, u, msg.date);
-  let tid = u.topic_id;
-
-  if (!tid) {
-    const now = Date.now();
-    const staleBefore = now - TOPIC_LOCK_STALE_MS;
-
-    const lockRes = await tryRun(
-      env,
-      `UPDATE users
-       SET topic_creating=1, topic_create_ts=?
-       WHERE user_id=?
-         AND (topic_id IS NULL OR topic_id='')
-         AND (topic_creating=0 OR topic_create_ts < ?)`,
-      [now, uid, staleBefore]
-    );
-
-    const locked = (lockRes?.meta?.changes ?? lockRes?.changes ?? 0) === 1;
-
-    if (locked) {
-      try {
-        const fresh = await getUser(uid, env);
-        if (fresh.topic_id) {
-          tid = fresh.topic_id;
-        } else {
-          const t = await api(env.BOT_TOKEN, "createForumTopic", { chat_id: env.ADMIN_GROUP_ID, name: uMeta.topicName });
-          tid = t.message_thread_id.toString();
-
-          await updUser(uid, { topic_id: tid, topic_creating: 0, topic_create_ts: 0 }, env);
-          u.topic_id = tid;
-
-          await sendInfoCardToTopic(env, u, msg.from, tid);
-        }
-      } catch (e) {
-        console.error("Topic Create Error:", e);
-        await updUser(uid, { topic_creating: 0 }, env);
-        const existUser = await getUser(uid, env);
-        if (existUser.topic_id) tid = existUser.topic_id;
-        else {
-          await api(env.BOT_TOKEN, "sendMessage", { chat_id: uid, text: "⚠️ 系统繁忙，请稍后重试" });
-          return { tid: null, uMeta };
-        }
-      }
-    } else {
-      for (let i = 0; i < TOPIC_LOCK_POLL_MAX; i++) {
-        const delay = Math.min(1500, TOPIC_LOCK_POLL_BASE_MS * Math.pow(2, i)) + Math.floor(Math.random() * 60);
-        await sleep(delay);
-
-        const fresh = await getUser(uid, env);
-        if (fresh.topic_id) {
-          tid = fresh.topic_id;
-          u.topic_id = tid;
-          break;
-        }
-      }
-
-      if (!tid) {
-        await api(env.BOT_TOKEN, "sendMessage", { chat_id: uid, text: "⚠️ 系统繁忙，请稍后重试" });
-        return { tid: null, uMeta };
-      }
-    }
-  }
-
-  return { tid, uMeta };
-}
-
-async function handleMediaGroupMsg(msg, u, env, ctx) {
-  const key = `${u.user_id}:${msg.media_group_id}`;
-  let group = CACHE.mediaGroups.get(key);
-  const firstSeen = !group;
-
-  if (!group) {
-    group = { msgs: [], promise: null };
-    CACHE.mediaGroups.set(key, group);
-    group.promise = (async () => {
-      await sleep(MEDIA_GROUP_COLLECT_MS);
-      const pending = CACHE.mediaGroups.get(key);
-      if (!pending) return;
-      CACHE.mediaGroups.delete(key);
-      await relayMediaGroupToTopic(pending.msgs, u, env, ctx);
-    })().catch(e => console.error("Media Group Relay Failed:", e));
-    safeWaitUntil(ctx, group.promise);
-  }
-
-  if (!group.msgs.some(m => m.message_id === msg.message_id)) group.msgs.push(msg);
-  if (firstSeen) return group.promise;
-}
-
-async function relayMediaGroupToTopic(msgs, u, env, ctx) {
-  const uid = u.user_id;
-  const sorted = [...msgs].sort((a, b) => (a.message_id || 0) - (b.message_id || 0));
-  const first = sorted[0];
-  if (!first) return;
-
-  const { tid, uMeta } = await ensureRelayTopic(first, u, env);
-  if (!tid) return;
-
-  const messageIds = sorted.map(m => m.message_id);
-  const hidden = sorted.some(isHiddenForwardSource);
-  let relaySuccess = false;
-  let relayFailureDetail = "";
-
-  if (hidden) {
-    try {
-      relaySuccess = await copyHiddenMediaGroupToTopic(env, sorted, tid);
-    } catch (hiddenErr) {
-      relayFailureDetail = hiddenErr?.message || String(hiddenErr);
-      console.error("Hidden Media Group Relay Failed:", hiddenErr);
-    }
-  } else {
-    try {
-      await api(env.BOT_TOKEN, "forwardMessages", {
-        chat_id: env.ADMIN_GROUP_ID,
-        from_chat_id: uid,
-        message_ids: messageIds,
-        message_thread_id: tid
-      });
-      relaySuccess = true;
-    } catch {
-      try {
-        await api(env.BOT_TOKEN, "copyMessages", {
-          chat_id: env.ADMIN_GROUP_ID,
-          from_chat_id: uid,
-          message_ids: messageIds,
-          message_thread_id: tid
-        });
-        relaySuccess = true;
-      } catch (cpErr) {
-        console.error("Media Group Copy Failed:", cpErr);
-        try {
-          relaySuccess = await sendManualMediaGroupFallback(env, sorted, tid, cpErr);
-        } catch (manualErr) {
-          relayFailureDetail = manualErr?.message || String(manualErr);
-          console.error("Manual Media Group Fallback Failed:", manualErr);
-          if (isThreadMissingError(manualErr)) {
-            await updUser(uid, { topic_id: null }, env);
-            return api(env.BOT_TOKEN, "sendMessage", { chat_id: uid, text: "⚠️ 会话已过期，请重发" });
-          }
-        }
-
-        if (!relaySuccess && isThreadMissingError(cpErr)) {
-          relayFailureDetail = cpErr?.message || String(cpErr);
-          await updUser(uid, { topic_id: null }, env);
-          return api(env.BOT_TOKEN, "sendMessage", { chat_id: uid, text: "⚠️ 会话已过期，请重发" });
-        }
-      }
-    }
-  }
-
-  if (!relaySuccess) {
-    await notifyRelayFailure(env, uid, tid, relayFailureDetail || "unknown media group relay failure");
-    return;
-  }
-
-  if (await getReceiptNoticeEnabled(u, env)) {
-    await Promise.allSettled(sorted.map(m => markDelivered(env, uid, m.message_id)));
-  }
-
-  for (const m of sorted) {
-    const text = m.text || m.caption || "";
-    if (!text) continue;
-    try {
-      await sql(env, "INSERT OR REPLACE INTO messages (user_id, message_id, text, date) VALUES (?,?,?,?)", [
-        uid,
-        m.message_id,
-        text,
-        m.date
-      ]);
-    } catch {}
-  }
-  maybeCleanupMessages(env, ctx);
-
-  await Promise.allSettled([
-    handleInbox(env, first, u, tid, uMeta),
-    handleBackup(first, uMeta, env),
-    ...sorted.map(m => maybeSendTranslation(env, m, tid))
-  ]);
-}
-
-function isThreadMissingError(e) {
-  const msg = (e?.message || e || "").toString().toLowerCase();
-  return msg.includes("thread") || msg.includes("not found");
-}
-
-function isHiddenForwardSource(msg) {
-  const origin = msg?.forward_origin;
-  return (
-    origin?.type === "hidden_user" ||
-    (!!origin?.sender_user_name && !origin?.sender_user && !origin?.chat && !origin?.sender_chat) ||
-    (!msg?.forward_from && !msg?.forward_from_chat && !!msg?.forward_sender_name)
-  );
-}
-
-function tgTarget(env, tid) {
-  const target = { chat_id: env.ADMIN_GROUP_ID };
-  if (tid !== undefined && tid !== null && tid !== "") target.message_thread_id = Number(tid);
-  return target;
-}
-
-function summarizeApiError(e) {
-  return (e?.message || e || "").toString();
-}
-
-async function copyHiddenForwardToTopic(env, msg, tid) {
-  const attempts = [
-    { method: "copyMessage", targetTid: tid, label: "copyMessage(topic)" },
-    { method: "copyMessage", targetTid: null, label: "copyMessage(admin-group)" }
-  ];
-  const errors = [];
-
-  for (const attempt of attempts) {
-    try {
-      await api(env.BOT_TOKEN, attempt.method, {
-        ...tgTarget(env, attempt.targetTid),
-        from_chat_id: msg.chat.id,
-        message_id: msg.message_id
-      });
-      return true;
-    } catch (e) {
-      errors.push(`${attempt.label}: ${summarizeApiError(e)}`);
-      console.warn(`Hidden ${attempt.label} failed:`, e?.message || e);
-    }
-  }
-
-  try {
-    return await sendHiddenForwardContent(env, msg, tid);
-  } catch (e) {
-    errors.push(`content-resend(topic): ${summarizeApiError(e)}`);
-    console.warn("Hidden content resend to topic failed:", e?.message || e);
-  }
-
-  try {
-    return await sendHiddenForwardContent(env, msg, null);
-  } catch (e) {
-    errors.push(`content-resend(admin-group): ${summarizeApiError(e)}`);
-  }
-
-  throw new Error(errors.join(" | "));
-}
-
-async function copyHiddenMediaGroupToTopic(env, msgs, tid) {
-  const sorted = [...msgs].sort((a, b) => (a.message_id || 0) - (b.message_id || 0));
-  const first = sorted[0];
-  if (!first) return false;
-  const messageIds = sorted.map(m => m.message_id);
-  const attempts = [
-    { method: "copyMessages", targetTid: tid, label: "copyMessages(topic)" },
-    { method: "copyMessages", targetTid: null, label: "copyMessages(admin-group)" }
-  ];
-  const errors = [];
-
-  for (const attempt of attempts) {
-    try {
-      await api(env.BOT_TOKEN, attempt.method, {
-        ...tgTarget(env, attempt.targetTid),
-        from_chat_id: first.chat.id,
-        message_ids: messageIds
-      });
-      return true;
-    } catch (e) {
-      errors.push(`${attempt.label}: ${summarizeApiError(e)}`);
-      console.warn(`Hidden ${attempt.label} failed:`, e?.message || e);
-    }
-  }
-
-  try {
-    return await sendHiddenMediaGroupContent(env, sorted, tid);
-  } catch (e) {
-    errors.push(`content-resend(topic): ${summarizeApiError(e)}`);
-    console.warn("Hidden media content resend to topic failed:", e?.message || e);
-  }
-
-  try {
-    return await sendHiddenMediaGroupContent(env, sorted, null);
-  } catch (e) {
-    errors.push(`content-resend(admin-group): ${summarizeApiError(e)}`);
-  }
-
-  throw new Error(errors.join(" | "));
-}
-
-async function notifyRelayFailure(env, uid, tid, detail) {
-  const msg = (detail || "unknown relay failure").toString().slice(0, 1200);
-  const key = `relay_fail:${uid}:${msg.slice(0, 80)}`;
-  if (CACHE.locks.has(key)) return;
-  CACHE.locks.add(key);
-  setTimeout(() => CACHE.locks.delete(key), 30000);
-
-  await Promise.allSettled([
-    api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: uid,
-      text: "⚠️ 该消息暂时无法转发给管理员。请尝试复制文字内容后重新发送，或稍后再试。"
-    }),
-    tid
-      ? api(env.BOT_TOKEN, "sendMessage", {
-          chat_id: env.ADMIN_GROUP_ID,
-          message_thread_id: tid,
-          text: `⚠️ <b>消息转发失败</b>\n<code>${escapeHTML(msg)}</code>`,
-          parse_mode: "HTML"
-        })
-      : Promise.resolve()
-  ]);
-}
-
-function getForwardOriginText(msg) {
-  const origin = msg.forward_origin;
-  if (origin?.type === "user" && origin.sender_user) {
-    const u = origin.sender_user;
-    return u.username ? `@${u.username}` : [u.first_name, u.last_name].filter(Boolean).join(" ") || `ID ${u.id}`;
-  }
-  if (origin?.type === "hidden_user") return origin.sender_user_name || "隐藏用户";
-  if (origin?.type === "chat" && origin.sender_chat) return origin.sender_chat.title || origin.sender_chat.username || "聊天";
-  if (origin?.type === "channel" && origin.chat) return origin.chat.title || origin.chat.username || "频道";
-  if (msg.forward_from) {
-    const u = msg.forward_from;
-    return u.username ? `@${u.username}` : [u.first_name, u.last_name].filter(Boolean).join(" ") || `ID ${u.id}`;
-  }
-  if (msg.forward_from_chat) return msg.forward_from_chat.title || msg.forward_from_chat.username || "聊天";
-  if (msg.forward_sender_name) return msg.forward_sender_name;
-  return "";
-}
-
-function buildManualRelayText(msg, copyErr, maxLen = 3500, opts = {}) {
-  const includeOrigin = opts.includeOrigin !== false;
-  const compatibilityNotice = opts.compatibilityNotice !== false;
-  const origin = includeOrigin ? getForwardOriginText(msg) : "";
-  const body = msg.text || msg.caption || "";
-  if (opts.plainContent && body) return escapeHTML(truncateText(body, maxLen));
-  const parts = [];
-  if (compatibilityNotice) {
-    parts.push("⚠️ <b>转发消息兼容模式</b>");
-    parts.push("原消息无法直接转发/复制，已根据 Bot 收到的内容重新发送。");
-  }
-  if (origin) parts.push(`↪️ <b>原转发来源:</b> ${escapeHTML(origin)}`);
-  if (copyErr?.message) parts.push(`<code>${escapeHTML(copyErr.message).slice(0, 500)}</code>`);
-  if (body) parts.push(`<b>内容:</b>\n${escapeHTML(truncateText(body, maxLen))}`);
-  return parts.join("\n") || "[非文本消息]";
-}
-
-function cleanCaptionPayload(payload, msg) {
-  const caption = (msg.caption || "").toString();
-  if (caption) payload.caption = truncateText(caption, 1000);
-  return payload;
-}
-
-async function sendHiddenText(env, tid, text) {
-  const raw = (text || "").toString();
-  if (!raw) return false;
-  const max = 3900;
-  for (let i = 0; i < raw.length; i += max) {
-    await api(env.BOT_TOKEN, "sendMessage", {
-      ...tgTarget(env, tid),
-      text: raw.slice(i, i + max)
-    });
-  }
-  return true;
-}
-
-async function downloadTelegramFileBlob(env, fileId) {
-  const file = await api(env.BOT_TOKEN, "getFile", { file_id: fileId });
-  if (!file?.file_path) throw new Error("无法读取隐藏来源媒体文件");
-
-  const r = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${file.file_path}`);
-  if (!r.ok) throw new Error(`下载隐藏来源媒体失败: HTTP_${r.status}`);
-
-  const blob = await r.blob();
-  const name = file.file_path.split("/").pop() || `telegram-file-${Date.now()}`;
-  return { blob, name };
-}
-
-async function uploadHiddenFile(env, tid, method, field, fileId, msg, extra = {}) {
-  const { blob, name } = await downloadTelegramFileBlob(env, fileId);
-  const fd = new FormData();
-  fd.append("chat_id", env.ADMIN_GROUP_ID.toString());
-  if (tid !== undefined && tid !== null && tid !== "") fd.append("message_thread_id", Number(tid).toString());
-  fd.append(field, blob, name);
-
-  const caption = (msg.caption || "").toString();
-  if (caption && !["sendSticker", "sendVideoNote"].includes(method)) {
-    fd.append("caption", truncateText(caption, 1000));
-  }
-
-  for (const [k, v] of Object.entries(extra)) {
-    if (v !== undefined && v !== null && v !== "") fd.append(k, v.toString());
-  }
-
-  return apiForm(env.BOT_TOKEN, method, fd);
-}
-
-async function sendHiddenFile(env, tid, msg, method, field, fileId, extra = {}) {
-  const base = {
-    ...tgTarget(env, tid),
-    ...extra
-  };
-  const directPayload = cleanCaptionPayload({ ...base, [field]: fileId }, msg);
-
-  try {
-    await api(env.BOT_TOKEN, method, directPayload);
-    return true;
-  } catch (e) {
-    if (isThreadMissingError(e)) throw e;
-    console.warn(`Hidden direct ${method} failed, trying upload:`, e?.message || e);
-  }
-
-  try {
-    await uploadHiddenFile(env, tid, method, field, fileId, msg, extra);
-    return true;
-  } catch (e) {
-    if (isThreadMissingError(e)) throw e;
-    console.warn(`Hidden upload ${method} failed:`, e?.message || e);
-    if (method !== "sendDocument") {
-      await uploadHiddenFile(env, tid, "sendDocument", "document", fileId, msg);
-      return true;
-    }
-    throw e;
-  }
-}
-
-function buildHiddenInputMedia(msg) {
-  let type = "";
-  let media = "";
-
-  if (msg.photo?.length) {
-    type = "photo";
-    media = msg.photo[msg.photo.length - 1].file_id;
-  } else if (msg.video?.file_id) {
-    type = "video";
-    media = msg.video.file_id;
-  } else if (msg.document?.file_id) {
-    type = "document";
-    media = msg.document.file_id;
-  } else if (msg.audio?.file_id) {
-    type = "audio";
-    media = msg.audio.file_id;
-  } else {
-    return null;
-  }
-
-  return cleanCaptionPayload({ type, media }, msg);
-}
-
-async function sendHiddenForwardContent(env, msg, tid) {
-  const base = tgTarget(env, tid);
-
-  if (msg.text) {
-    await sendHiddenText(env, tid, msg.text);
-    return true;
-  }
-  if (msg.photo?.length) {
-    const p = msg.photo[msg.photo.length - 1];
-    return sendHiddenFile(env, tid, msg, "sendPhoto", "photo", p.file_id);
-  }
-  if (msg.video?.file_id) {
-    return sendHiddenFile(env, tid, msg, "sendVideo", "video", msg.video.file_id);
-  }
-  if (msg.animation?.file_id) {
-    return sendHiddenFile(env, tid, msg, "sendAnimation", "animation", msg.animation.file_id);
-  }
-  if (msg.document?.file_id) {
-    return sendHiddenFile(env, tid, msg, "sendDocument", "document", msg.document.file_id);
-  }
-  if (msg.audio?.file_id) {
-    return sendHiddenFile(env, tid, msg, "sendAudio", "audio", msg.audio.file_id);
-  }
-  if (msg.voice?.file_id) {
-    return sendHiddenFile(env, tid, msg, "sendVoice", "voice", msg.voice.file_id);
-  }
-  if (msg.video_note?.file_id) {
-    return sendHiddenFile(env, tid, msg, "sendVideoNote", "video_note", msg.video_note.file_id);
-  }
-  if (msg.sticker?.file_id) {
-    return sendHiddenFile(env, tid, msg, "sendSticker", "sticker", msg.sticker.file_id);
-  }
-  if (msg.contact) {
-    const c = msg.contact;
-    await api(env.BOT_TOKEN, "sendContact", {
-      ...base,
-      phone_number: c.phone_number,
-      first_name: c.first_name || "Contact",
-      last_name: c.last_name || ""
-    });
-    return true;
-  }
-  if (msg.venue) {
-    await api(env.BOT_TOKEN, "sendVenue", {
-      ...base,
-      latitude: msg.venue.location.latitude,
-      longitude: msg.venue.location.longitude,
-      title: msg.venue.title,
-      address: msg.venue.address
-    });
-    return true;
-  }
-  if (msg.location) {
-    await api(env.BOT_TOKEN, "sendLocation", {
-      ...base,
-      latitude: msg.location.latitude,
-      longitude: msg.location.longitude
-    });
-    return true;
-  }
-  if (msg.dice?.emoji) {
-    await api(env.BOT_TOKEN, "sendDice", { ...base, emoji: msg.dice.emoji });
-    return true;
-  }
-
-  const fallback = msg.caption || "[该隐藏来源消息类型暂不支持直接重发]";
-  await sendHiddenText(env, tid, fallback);
-  return true;
-}
-
-async function sendHiddenMediaGroupContent(env, msgs, tid) {
-  const media = [];
-  const unsupported = [];
-
-  for (const msg of msgs) {
-    const item = buildHiddenInputMedia(msg);
-    if (item) media.push({ item, msg });
-    else unsupported.push(msg);
-  }
-
-  for (let i = 0; i < media.length; i += MEDIA_GROUP_MAX_ITEMS) {
-    const chunk = media.slice(i, i + MEDIA_GROUP_MAX_ITEMS).map(x => x.item);
-    try {
-      await api(env.BOT_TOKEN, "sendMediaGroup", {
-        ...tgTarget(env, tid),
-        media: chunk
-      });
-    } catch (e) {
-      console.error("Hidden sendMediaGroup failed, sending one by one:", e);
-      for (const x of media.slice(i, i + MEDIA_GROUP_MAX_ITEMS)) {
-        await sendHiddenForwardContent(env, x.msg, tid);
-      }
-    }
-  }
-
-  for (const msg of unsupported) {
-    await sendHiddenForwardContent(env, msg, tid);
-  }
-
-  return !!(media.length || unsupported.length);
-}
-
-async function sendManualRelayFallback(env, msg, tid, copyErr, opts = {}) {
-  const base = {
-    chat_id: env.ADMIN_GROUP_ID,
-    message_thread_id: tid,
-    parse_mode: "HTML"
-  };
-  const text = buildManualRelayText(msg, copyErr, 3500, opts);
-  let caption = buildManualRelayText(msg, copyErr, 650, opts);
-  if (caption.length > 1000) caption = buildManualRelayText(msg, null, 600, opts);
-  if (opts.plainContent && !msg.text && !msg.caption) caption = "";
-
-  if (msg.photo?.length) {
-    const p = msg.photo[msg.photo.length - 1];
-    await api(env.BOT_TOKEN, "sendPhoto", { ...base, photo: p.file_id, caption });
-    return true;
-  }
-  if (msg.video?.file_id) {
-    await api(env.BOT_TOKEN, "sendVideo", { ...base, video: msg.video.file_id, caption });
-    return true;
-  }
-  if (msg.animation?.file_id) {
-    await api(env.BOT_TOKEN, "sendAnimation", { ...base, animation: msg.animation.file_id, caption });
-    return true;
-  }
-  if (msg.document?.file_id) {
-    await api(env.BOT_TOKEN, "sendDocument", { ...base, document: msg.document.file_id, caption });
-    return true;
-  }
-  if (msg.audio?.file_id) {
-    await api(env.BOT_TOKEN, "sendAudio", { ...base, audio: msg.audio.file_id, caption });
-    return true;
-  }
-  if (msg.voice?.file_id) {
-    await api(env.BOT_TOKEN, "sendVoice", { ...base, voice: msg.voice.file_id, caption });
-    return true;
-  }
-  if (msg.video_note?.file_id) {
-    await api(env.BOT_TOKEN, "sendVideoNote", {
-      chat_id: env.ADMIN_GROUP_ID,
-      message_thread_id: tid,
-      video_note: msg.video_note.file_id
-    });
-    await api(env.BOT_TOKEN, "sendMessage", { ...base, text });
-    return true;
-  }
-  if (msg.sticker?.file_id) {
-    await api(env.BOT_TOKEN, "sendSticker", {
-      chat_id: env.ADMIN_GROUP_ID,
-      message_thread_id: tid,
-      sticker: msg.sticker.file_id
-    });
-    await api(env.BOT_TOKEN, "sendMessage", { ...base, text });
-    return true;
-  }
-  if (msg.contact) {
-    const c = msg.contact;
-    await api(env.BOT_TOKEN, "sendContact", {
-      chat_id: env.ADMIN_GROUP_ID,
-      message_thread_id: tid,
-      phone_number: c.phone_number,
-      first_name: c.first_name || "Contact",
-      last_name: c.last_name || ""
-    });
-    await api(env.BOT_TOKEN, "sendMessage", { ...base, text });
-    return true;
-  }
-  if (msg.location) {
-    await api(env.BOT_TOKEN, "sendLocation", {
-      chat_id: env.ADMIN_GROUP_ID,
-      message_thread_id: tid,
-      latitude: msg.location.latitude,
-      longitude: msg.location.longitude
-    });
-    await api(env.BOT_TOKEN, "sendMessage", { ...base, text });
-    return true;
-  }
-
-  await api(env.BOT_TOKEN, "sendMessage", { ...base, text });
-  return true;
-}
-
-function buildInputMediaForMessage(msg, index, copyErr, opts = {}) {
-  let type = "";
-  let media = "";
-
-  if (msg.photo?.length) {
-    type = "photo";
-    media = msg.photo[msg.photo.length - 1].file_id;
-  } else if (msg.video?.file_id) {
-    type = "video";
-    media = msg.video.file_id;
-  } else if (msg.document?.file_id) {
-    type = "document";
-    media = msg.document.file_id;
-  } else if (msg.audio?.file_id) {
-    type = "audio";
-    media = msg.audio.file_id;
-  } else {
-    return null;
-  }
-
-  const item = { type, media };
-  const rawCaption = msg.caption || "";
-  let caption = "";
-
-  if (opts.plainContent) {
-    caption = rawCaption ? escapeHTML(truncateText(rawCaption, 950)) : "";
-  } else if (index === 0) {
-    caption = buildManualRelayText(msg, copyErr, 650, opts);
-  } else if (rawCaption) {
-    caption = escapeHTML(truncateText(rawCaption, 950));
-  }
-
-  if (caption) {
-    item.caption = truncateText(caption, 1000);
-    item.parse_mode = "HTML";
-  }
-
-  return item;
-}
-
-async function sendManualMediaGroupFallback(env, msgs, tid, copyErr, opts = {}) {
-  const media = [];
-  const unsupported = [];
-
-  for (const msg of msgs) {
-    const item = buildInputMediaForMessage(msg, media.length, copyErr, opts);
-    if (item) media.push({ item, msg });
-    else unsupported.push(msg);
-  }
-
-  if (media.length === 1 && !unsupported.length) {
-    return sendManualRelayFallback(env, media[0].msg, tid, copyErr, opts);
-  }
-
-  for (let i = 0; i < media.length; i += MEDIA_GROUP_MAX_ITEMS) {
-    const chunk = media.slice(i, i + MEDIA_GROUP_MAX_ITEMS).map(x => x.item);
-    try {
-      await api(env.BOT_TOKEN, "sendMediaGroup", {
-        chat_id: env.ADMIN_GROUP_ID,
-        message_thread_id: tid,
-        media: chunk
-      });
-    } catch (e) {
-      console.error("sendMediaGroup fallback failed, sending one by one:", e);
-      for (const x of media.slice(i, i + MEDIA_GROUP_MAX_ITEMS)) {
-        await sendManualRelayFallback(env, x.msg, tid, copyErr, opts);
-      }
-    }
-  }
-
-  for (const msg of unsupported) {
-    await sendManualRelayFallback(env, msg, tid, copyErr, opts);
-  }
-
-  return !!(media.length || unsupported.length);
-}
-
-async function markDelivered(env, chatId, messageId) {
-  try {
-    await api(env.BOT_TOKEN, "setMessageReaction", {
-      chat_id: chatId,
-      message_id: messageId,
-      reaction: [{ type: "emoji", emoji: DELIVERED_REACTION }],
-      is_big: false
-    });
-  } catch {}
-}
-
-// --- 12. 资料卡 ---
-async function sendInfoCardToTopic(env, u, tgUser, tid, date) {
-  const meta = getUMeta(tgUser, u, date || Date.now() / 1000);
-  const receiptOn = await getReceiptNoticeEnabled(u, env);
-  try {
-    const card = await api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: env.ADMIN_GROUP_ID,
-      message_thread_id: tid,
-      text: meta.card,
-      parse_mode: "HTML",
-      reply_markup: getBtns(u.user_id, u.is_blocked, receiptOn)
-    });
-    await updUser(u.user_id, { user_info: { card_msg_id: card.message_id } }, env);
-    api(env.BOT_TOKEN, "pinChatMessage", { chat_id: env.ADMIN_GROUP_ID, message_id: card.message_id, message_thread_id: tid }).catch(() => {});
-    return card.message_id;
-  } catch {
-    return null;
-  }
-}
-
-// --- 13. 未读通知（聚合话题） ---
-async function handleInbox(env, msg, u, tid, uMeta) {
-  const lk = `inbox:${u.user_id}`;
-  if (CACHE.locks.has(lk)) return;
-  CACHE.locks.add(lk);
-  setTimeout(() => CACHE.locks.delete(lk), 3000);
-
-  let inboxId = await getCfg("unread_topic_id", env);
-  if (!inboxId) {
-    try {
-      const t = await api(env.BOT_TOKEN, "createForumTopic", { chat_id: env.ADMIN_GROUP_ID, name: "🔔 未读消息" });
-      inboxId = t.message_thread_id.toString();
-      await setCfg("unread_topic_id", inboxId, env);
-    } catch {
-      return;
-    }
-  }
-
-  const gid = env.ADMIN_GROUP_ID.toString().replace(/^-100/, "");
-  const preview = msg.text ? (msg.text.length > 20 ? msg.text.substring(0, 20) + "..." : msg.text) : "[媒体消息]";
-  const cardText = `<b>🔔 新消息</b>\n${uMeta.card}\n📝 <b>预览:</b> ${escapeHTML(preview)}`;
-  const kb = {
-    inline_keyboard: [[{ text: "🚀 直达回复", url: `https://t.me/c/${gid}/${tid}` }, { text: "✅ 已阅", callback_data: `inbox:del:${u.user_id}` }]]
-  };
-
-  try {
-    if (u.user_info.inbox_msg_id) {
-      try {
-        await api(env.BOT_TOKEN, "editMessageText", {
-          chat_id: env.ADMIN_GROUP_ID,
-          message_id: u.user_info.inbox_msg_id,
-          message_thread_id: inboxId,
-          text: cardText,
-          parse_mode: "HTML",
-          reply_markup: kb
-        });
-        await updUser(u.user_id, { user_info: { last_notify: Date.now() } }, env);
-        return;
-      } catch {}
-    }
-
-    const nm = await api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: env.ADMIN_GROUP_ID,
-      message_thread_id: inboxId,
-      text: cardText,
-      parse_mode: "HTML",
-      reply_markup: kb
-    });
-    await updUser(u.user_id, { user_info: { last_notify: Date.now(), inbox_msg_id: nm.message_id } }, env);
-  } catch (e) {
-    if (e.message && e.message.includes("thread")) await setCfg("unread_topic_id", "", env);
-  }
-}
-
-// --- 14. 黑名单/备份 ---
-async function manageBlacklist(env, u, tgUser, isBlocking) {
-  let bid = await getCfg("blocked_topic_id", env);
-  if (!bid && isBlocking) {
-    try {
-      const t = await api(env.BOT_TOKEN, "createForumTopic", { chat_id: env.ADMIN_GROUP_ID, name: "🚫 黑名单" });
-      bid = t.message_thread_id.toString();
-      await setCfg("blocked_topic_id", bid, env);
-    } catch {
-      return;
-    }
-  }
-  if (!bid) return;
-
-  if (isBlocking) {
-    const meta = getUMeta(tgUser, u, Date.now() / 1000);
-    const m = await api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: env.ADMIN_GROUP_ID,
-      message_thread_id: bid,
-      text: `<b>🚫 用户已屏蔽</b>\n${meta.card}`,
-      parse_mode: "HTML",
-      reply_markup: { inline_keyboard: [[{ text: "✅ 解除屏蔽", callback_data: `unblock:${u.user_id}` }]] }
-    }).catch(() => {});
-    if (m) await updUser(u.user_id, { user_info: { blacklist_msg_id: m.message_id } }, env);
-  } else {
-    if (u.user_info.blacklist_msg_id) {
-      api(env.BOT_TOKEN, "deleteMessage", { chat_id: env.ADMIN_GROUP_ID, message_id: u.user_info.blacklist_msg_id }).catch(() => {});
-      await updUser(u.user_id, { user_info: { blacklist_msg_id: null } }, env);
-    }
-  }
-}
-
-async function handleBackup(msg, meta, env) {
-  const bid = await getCfg("backup_group_id", env);
-  if (!bid) return;
-  try {
-    await api(env.BOT_TOKEN, "copyMessage", { chat_id: bid, from_chat_id: msg.chat.id, message_id: msg.message_id });
-  } catch {
-    if (msg.text) api(env.BOT_TOKEN, "sendMessage", { chat_id: bid, text: `<b>备份</b> ${escapeHTML(meta.name)}:\n${escapeHTML(msg.text)}`, parse_mode: "HTML" }).catch(() => {});
-  }
-}
-
-async function notifyAiIssue(env, tid, detail) {
-  const msg = (detail || "Unknown AI error").toString().slice(0, 1200);
-  const key = `ai_issue:${msg.slice(0, 120)}`;
-  if (CACHE.locks.has(key)) return;
-
-  CACHE.locks.add(key);
-  setTimeout(() => CACHE.locks.delete(key), AI_NOTIFY_COOLDOWN_MS);
-
-  await api(env.BOT_TOKEN, "sendMessage", {
-    chat_id: env.ADMIN_GROUP_ID,
-    ...(tid ? { message_thread_id: tid } : {}),
-    text: `⚠️ <b>AI 翻译异常</b>
-<code>${escapeHTML(msg)}</code>`,
-    parse_mode: "HTML"
-  }).catch(() => {});
-}
-
-async function recordAiSuccess(env, modelUsed) {
-  await Promise.allSettled([
-    setCfg("ai_last_success_ts", Date.now().toString(), env),
-    setCfg("ai_last_model", modelUsed || "", env),
-    setCfg("ai_last_error", "", env),
-    setCfg("ai_last_error_ts", "", env)
-  ]);
-}
-
-async function recordAiError(env, detail) {
-  const msg = (detail || "Unknown AI error").toString().slice(0, 1000);
-  await Promise.allSettled([
-    setCfg("ai_last_error", msg, env),
-    setCfg("ai_last_error_ts", Date.now().toString(), env)
-  ]);
-}
-
-function normalizeAiModel(model) {
-  const m = (model || "").toString().trim();
-  if (!m || LEGACY_AI_MODELS.has(m)) return DEFAULT_AI_MODEL;
-  return m;
-}
-
-function extractAiText(result) {
-  const candidates = [
-    result,
-    result?.response,
-    result?.translated_text,
-    result?.translation,
-    result?.text,
-    result?.result?.response,
-    result?.result?.text,
-    result?.data?.response,
-    result?.data?.text
-  ];
-
-  for (const item of candidates) {
-    if (typeof item === "string" && item.trim()) return item.trim();
-  }
-
-  if (Array.isArray(result?.output)) {
-    const out = result.output
-      .map(x => (typeof x === "string" ? x : x?.text || x?.content || ""))
-      .join("\n")
-      .trim();
-    if (out) return out;
-  }
-
-  return "";
-}
-
-function normalizeTargetLangForPrompt(lang) {
-  const v = (lang || "").toString().trim();
-  const lower = v.toLowerCase();
-
-  if (!v || ["中文", "汉语", "zh", "zh-cn", "chinese"].includes(lower)) return "简体中文";
-  if (["繁体中文", "zh-tw", "zh-hk", "traditional chinese"].includes(lower)) return "繁体中文";
-  if (["英文", "英语", "english", "en"].includes(lower)) return "English";
-  if (["日文", "日语", "日本語", "japanese", "ja"].includes(lower)) return "日本語";
-  if (["韩文", "韩语", "한국어", "korean", "ko"].includes(lower)) return "한국어";
-
-  return v;
-}
-
-async function runAiTranslation(env, model, targetLang, text) {
-  if (!env.AI) throw new Error("env.AI binding missing，请检查 Cloudflare Workers AI binding 是否为 AI");
-
-  const configuredModel = (model || "").toString().trim();
-  let modelUsed = normalizeAiModel(configuredModel);
-
-  if (configuredModel && configuredModel !== modelUsed) {
-    await setCfg("ai_translation_model", modelUsed, env).catch(() => {});
-  }
-
-  const finalTargetLang = normalizeTargetLangForPrompt(targetLang);
-  const sourceText = (text || "").toString();
-
-  const payload = {
-    messages: [
-      {
-        role: "system",
-        content: [
-          "你是一个严格的机器翻译引擎，不是聊天机器人。",
-          `任务：把 source_text 原文翻译成${finalTargetLang}。`,
-          "必须只输出译文。",
-          "禁止回答原文内容。",
-          "禁止解释、补充、评价、续写、改写成客服回复。",
-          "禁止输出“你的意思是”“我理解”“我认为”等回复式内容。",
-          "保留原文的人称、语气、数字、链接、表情和专有名词。",
-          "如果原文是表白、问题、命令或闲聊，也只能翻译，不要作答。",
-          "示例：source_text 为“나 너 좋아해”时，简体中文译文是“我喜欢你”。"
-        ].join("\n")
-      },
-      {
-        role: "user",
-        content: JSON.stringify({
-          task: "translate_only",
-          target_language: finalTargetLang,
-          source_text: sourceText
-        })
-      }
-    ],
-    max_tokens: 300,
-    temperature: 0,
-    top_p: 0.2
-  };
-
-  const call = m => env.AI.run(m, payload);
-  let result;
-
-  try {
-    result = await call(modelUsed);
-  } catch (e) {
-    if (modelUsed !== DEFAULT_AI_MODEL) {
-      console.warn(`AI model failed, fallback to ${DEFAULT_AI_MODEL}:`, e?.message || e);
-      modelUsed = DEFAULT_AI_MODEL;
-      result = await call(DEFAULT_AI_MODEL);
-      await setCfg("ai_translation_model", DEFAULT_AI_MODEL, env).catch(() => {});
-    } else {
-      throw e;
-    }
-  }
-
-  let translated = extractAiText(result)
-    .replace(/^["'“”]+|["'“”]+$/g, "")
-    .trim();
-
-  // 防止模型偶尔返回 JSON
-  try {
-    const maybeJson = JSON.parse(translated);
-    if (maybeJson && typeof maybeJson === "object") {
-      translated =
-        maybeJson.translation ||
-        maybeJson.translated_text ||
-        maybeJson.text ||
-        maybeJson.result ||
-        translated;
-      translated = translated.toString().trim();
-    }
-  } catch {}
-
-  return { translated, modelUsed, raw: result };
-}
-
-async function maybeSendTranslation(env, msg, tid) {
-  if (!(await getBool("enable_ai_translation", env))) return;
-
-  const rawText = (msg.text || msg.caption || "").trim();
-  if (!rawText || rawText.length < 2) return;
-
-  const text = rawText.length > AI_MAX_INPUT_CHARS ? rawText.slice(0, AI_MAX_INPUT_CHARS) : rawText;
-  const targetLang = (await getCfg("ai_translation_target_lang", env)) || "简体中文";
-  const model = (await getCfg("ai_translation_model", env)) || DEFAULT_AI_MODEL;
-
-  try {
-    const { translated, modelUsed, raw } = await runAiTranslation(env, model, targetLang, text);
-
-    if (!translated) {
-      const rawPreview = JSON.stringify(raw || {}).slice(0, 500);
-      const detail = `AI returned empty result. model=${modelUsed}; raw=${rawPreview}`;
-      console.warn(detail);
-      await recordAiError(env, detail);
-      await notifyAiIssue(env, tid, detail);
-      return;
-    }
-
-    if (translated === rawText.trim()) {
-      await recordAiSuccess(env, modelUsed);
-      return;
-    }
-
-    await api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: env.ADMIN_GROUP_ID,
-      message_thread_id: tid,
-      text: `🌐 <b>AI 翻译</b> (${escapeHTML(targetLang)})
-${escapeHTML(translated)}`,
-      parse_mode: "HTML"
-    });
-
-    await recordAiSuccess(env, modelUsed);
-  } catch (e) {
-    const detail = e?.message || String(e);
-    console.warn("AI translation failed:", detail);
-    await recordAiError(env, detail);
-    await notifyAiIssue(env, tid, detail);
-  }
-}
-
-async function exportConfigBackup(chatId, env) {
-  const data = {
-    version: 1,
-    exported_at: new Date().toISOString(),
-    keys: {}
-  };
-  for (const key of CONFIG_BACKUP_KEYS) data.keys[key] = await getCfg(key, env);
-
-  const json = JSON.stringify(data, null, 2);
-  try {
-    const fd = new FormData();
-    fd.append("chat_id", chatId.toString());
-    fd.append("caption", "D1 配置备份");
-    fd.append("document", new Blob([json], { type: "application/json" }), `tg-bot-config-${Date.now()}.json`);
-    await apiForm(env.BOT_TOKEN, "sendDocument", fd);
-  } catch {
-    await api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: chatId,
-      text: `<pre>${escapeHTML(json.slice(0, 3900))}</pre>`,
-      parse_mode: "HTML"
-    });
-  }
-}
-
-async function importConfigBackup(raw, env) {
-  const parsed = safeParse(raw, null);
-  if (!parsed || typeof parsed !== "object") throw new Error("JSON 格式错误");
-  const data = parsed.keys && typeof parsed.keys === "object" ? parsed.keys : parsed;
-  const imported = [];
-
-  for (const key of CONFIG_BACKUP_KEYS) {
-    if (!Object.prototype.hasOwnProperty.call(data, key)) continue;
-    let val = data[key];
-    if (Array.isArray(val) || (val && typeof val === "object")) val = JSON.stringify(val);
-    await setCfg(key, val == null ? "" : val.toString(), env);
-    imported.push(key);
-  }
-
-  if (!imported.length) throw new Error("没有可导入的配置项");
-  return imported;
-}
-
-async function getTelegramFileText(fileId, env) {
-  const file = await api(env.BOT_TOKEN, "getFile", { file_id: fileId });
-  if (!file?.file_path) throw new Error("无法读取文件");
-  const r = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${file.file_path}`);
-  if (!r.ok) throw new Error("下载文件失败");
-  return r.text();
-}
-
-// --- 15. Web 验证页（Mini App） ---
-async function handleVerifyPage(url, env) {
-  const uid = url.searchParams.get("user_id");
-  const nonce = url.searchParams.get("nonce") || "";
-  const mode = await getCfg("captcha_mode", env);
-  const siteKey = mode === "recaptcha" ? env.RECAPTCHA_SITE_KEY : env.TURNSTILE_SITE_KEY;
-  if (!uid || !siteKey) return new Response("Misconfigured", { status: 400 });
-
-  const script = mode === "recaptcha" ? "https://www.google.com/recaptcha/api.js" : "https://challenges.cloudflare.com/turnstile/v0/api.js";
-  const divClass = mode === "recaptcha" ? "g-recaptcha" : "cf-turnstile";
-
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script src="${script}" async defer></script>
-<style>body{display:flex;justify-content:center;align-items:center;height:100vh;background:#fff;font-family:sans-serif}
-#c{text-align:center;padding:20px;background:#f0f0f0;border-radius:10px;max-width:92vw}
-</style></head><body><div id="c"><h3>🛡️ 安全验证</h3>
-<div class="${divClass}" data-sitekey="${siteKey}" data-callback="S"></div><div id="m"></div></div>
 <script>
-const tg=window.Telegram.WebApp;tg.ready();
-const UI_USER_ID='${escapeHTML(uid)}';
-const UI_NONCE='${escapeHTML(nonce)}';
-function S(t){
-  document.getElementById('m').innerText='Wait...';
-  const initData = tg.initData || "";
-  fetch('/submit_token',{
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({token:t,userId:UI_USER_ID,nonce:UI_NONCE,initData})
-  }).then(r=>r.json()).then(d=>{
-    if(d.success){
-      document.getElementById('m').innerText='✅';
-      setTimeout(()=>{tg.close();try{window.close()}catch(e){}},800);
-    }else{
-      document.getElementById('m').innerText='❌';
-    }
-  }).catch(e=>{document.getElementById('m').innerText='Error'});
-}
-</script></body></html>`;
-  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
-}
+// 页面加载逻辑
+document.addEventListener("DOMContentLoaded", function() {
+    const subapiUrl = "https://tian.zmxoo.xyz/subapi";
+    const linkapiUrl = "https://tian.zmxoo.xyz/linkapi";
 
-async function handleTokenSubmit(req, env, ctx) {
-  try {
-    const body = await req.json();
-    const token = body?.token;
-    const uiUserId = (body?.userId || "").toString();
-    const nonce = (body?.nonce || "").toString();
-    const initData = (body?.initData || "").toString();
-    const mode = await getCfg("captcha_mode", env);
-
-    // 先做 IP 级限流
-    const rlPre = await checkSubmitRateLimit(req, env, ctx, "");
-    if (!rlPre.allowed) throw new Error("Rate limited");
-
-    // 必须 initData 且验签成功
-    if (!initData || initData.length < 20) throw new Error("Missing initData");
-    const parsed = await verifyTelegramInitData(initData, env.BOT_TOKEN, 600);
-    const uid = parsed?.userId?.toString();
-    if (!uid) throw new Error("Missing uid");
-
-    // uid 级限流
-    const rlUid = await checkSubmitRateLimit(req, env, ctx, uid);
-    if (!rlUid.allowed) throw new Error("Rate limited");
-
-    if (uiUserId && uiUserId !== uid) throw new Error("uid mismatch");
-
-    const u = await getUser(uid, env);
-
-    // 屏蔽用户不允许验证推进
-    if (u.is_blocked && !(await isAuthAdmin(uid, env))) throw new Error("blocked");
-
-    const savedNonce = (u.user_info?.verify_nonce || "").toString();
-    const savedTs = Number(u.user_info?.verify_nonce_ts || 0);
-    const now = Date.now();
-    const expired = !savedTs || now - savedTs > VERIFY_NONCE_TTL_MS;
-
-    if (u.user_state === "verified") {
-      return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
+    // 动态绑定 Clash 参数
+    const clashCard = document.querySelector('.card-blue');
+    if (clashCard) {
+        clashCard.querySelector('.main-btn').href = `clash://install-config?url=${encodeURIComponent(subapiUrl)}`;
+        const tools = clashCard.querySelectorAll('.tool-btn');
+        tools[0].setAttribute('onclick', `copyText('${subapiUrl}')`);
+        tools[1].setAttribute('onclick', `showQR('Clash 订阅二维码', '${subapiUrl}')`);
     }
 
-    const vOn = await getBool("enable_verify", env);
-    if (vOn) {
-      if (!nonce || !savedNonce || expired || nonce !== savedNonce) throw new Error("nonce invalid");
-      await updUser(uid, { user_info: { verify_nonce: "", verify_nonce_ts: 0 } }, env);
+    // 动态绑定小火箭参数 (使用正确的 Scheme)
+    const ssrCard = document.querySelector('.card-purple');
+    if (ssrCard) {
+        const shadowrocketScheme = `shadowrocket://install-config?url=${encodeURIComponent(linkapiUrl)}`;
+        ssrCard.querySelector('.main-btn').href = shadowrocketScheme;
+
+        const tools = ssrCard.querySelectorAll('.tool-btn');
+        tools[0].setAttribute('onclick', `copyText('${linkapiUrl}')`);
+        tools[1].setAttribute('onclick', `showQR('小火箭订阅二维码', '${linkapiUrl}')`);
     }
-
-    const verifyUrl =
-      mode === "recaptcha"
-        ? "https://www.google.com/recaptcha/api/siteverify"
-        : "https://challenges.cloudflare.com/turnstile/v0/siteverify";
-
-    const params =
-      mode === "recaptcha"
-        ? new URLSearchParams({ secret: env.RECAPTCHA_SECRET_KEY, response: token })
-        : JSON.stringify({ secret: env.TURNSTILE_SECRET_KEY, response: token });
-
-    const headers =
-      mode === "recaptcha"
-        ? { "Content-Type": "application/x-www-form-urlencoded" }
-        : { "Content-Type": "application/json" };
-
-    const r = await fetch(verifyUrl, { method: "POST", headers, body: params });
-    const d = await r.json();
-    if (!d.success) throw new Error("Token Invalid");
-
-    try {
-      if (parsed?.userObj) {
-        const nm = ((parsed.userObj.first_name || "") + " " + (parsed.userObj.last_name || "")).trim() || (parsed.userObj.first_name || "");
-        const patch = {};
-        if (nm) patch.name = nm;
-        if (parsed.userObj.username) patch.username = parsed.userObj.username.toString();
-        if (parsed.authDate) patch.join_date = parsed.authDate;
-        if (Object.keys(patch).length) await updUser(uid, { user_info: patch }, env);
-      }
-    } catch {}
-
-    const qaOn = await getBool("enable_qa_verify", env);
-    if (qaOn) {
-      const challenge = makeRandomVerifyQuestion();
-      await updUser(uid, {
-        user_state: "pending_verification",
-        user_info: { verify_question: challenge.question, verify_answer: challenge.answer }
-      }, env);
-      await api(env.BOT_TOKEN, "sendMessage", {
-        chat_id: uid,
-        text: "✅ 验证通过！\n请回答以下随机算术题：\n\n<code>" + challenge.question + "</code>",
-        parse_mode: "HTML"
-      });
-    } else {
-      await updUser(uid, { user_state: "verified" }, env);
-      await sendVerifiedNotice(uid, { ...u, user_state: "verified" }, env);
-    }
-
-    return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
-  } catch {
-    return new Response(JSON.stringify({ success: false }), { status: 400, headers: { "Content-Type": "application/json" } });
-  }
-}
-
-// QA 验证
-async function verifyAnswer(id, ans, env) {
-  const u = await getUser(id, env);
-  const expected = (u.user_info?.verify_answer ?? "").toString().trim();
-
-  // 兼容升级前已处于待验证状态、但尚未分配个人题目的用户。
-  if (!expected) {
-    const challenge = makeRandomVerifyQuestion();
-    await updUser(id, {
-      user_state: "pending_verification",
-      user_info: { verify_question: challenge.question, verify_answer: challenge.answer }
-    }, env);
-    return api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: id,
-      text: "❓ <b>请回答以下随机算术题：</b>\n\n<code>" + challenge.question + "</code>",
-      parse_mode: "HTML"
-    });
-  }
-
-  if (ans.trim() === expected) {
-    await updUser(id, {
-      user_state: "verified",
-      user_info: { verify_question: "", verify_answer: "" }
-    }, env);
-    await sendVerifiedNotice(id, { ...u, user_state: "verified" }, env);
-  } else {
-    await api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: "❌ 答案错误，请重新计算后回答。" });
-  }
-}
-
-// --- 16. initData 验签 ---
-async function verifyTelegramInitData(initData, botToken, maxAgeSec) {
-  const params = new URLSearchParams(initData);
-  const hash = params.get("hash") || "";
-  if (!hash) throw new Error("missing hash");
-
-  const authDateStr = params.get("auth_date") || "";
-  const authDate = parseInt(authDateStr, 10);
-  if (!authDate || !Number.isFinite(authDate)) throw new Error("missing auth_date");
-
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (maxAgeSec && nowSec - authDate > maxAgeSec) throw new Error("expired");
-
-  const pairs = [];
-  for (const [k, v] of params.entries()) {
-    if (k === "hash") continue;
-    pairs.push([k, v]);
-  }
-  pairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  const dataCheckString = pairs.map(([k, v]) => `${k}=${v}`).join("\n");
-
-  const secretKey = await hmacSha256Bytes(strToBytes("WebAppData"), strToBytes(botToken));
-  const calc = await hmacSha256Bytes(secretKey, strToBytes(dataCheckString));
-  const calcHex = bytesToHex(calc);
-
-  if (!timingSafeEqualHex(calcHex, hash)) throw new Error("hash mismatch");
-
-  const userJson = params.get("user");
-  let userId = "";
-  let userObj = null;
-  try {
-    if (userJson) {
-      userObj = JSON.parse(userJson);
-      if (userObj && (userObj.id || userObj.id === 0)) userId = userObj.id.toString();
-    }
-  } catch {}
-
-  return { userId, authDate, userObj };
-}
-
-function strToBytes(s) {
-  return new TextEncoder().encode(s);
-}
-
-async function hmacSha256Bytes(keyBytes, dataBytes) {
-  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("HMAC", key, dataBytes);
-  return new Uint8Array(sig);
-}
-
-function bytesToHex(u8) {
-  let out = "";
-  for (const b of u8) out += b.toString(16).padStart(2, "0");
-  return out;
-}
-
-function timingSafeEqualHex(a, b) {
-  const aa = (a || "").toLowerCase();
-  const bb = (b || "").toLowerCase();
-  if (aa.length !== bb.length) return false;
-  let r = 0;
-  for (let i = 0; i < aa.length; i++) r |= aa.charCodeAt(i) ^ bb.charCodeAt(i);
-  return r === 0;
-}
-
-function timingSafeEqualStr(a, b) {
-  const aa = (a || "").toString();
-  const bb = (b || "").toString();
-  if (aa.length !== bb.length) return false;
-  let r = 0;
-  for (let i = 0; i < aa.length; i++) r |= aa.charCodeAt(i) ^ bb.charCodeAt(i);
-  return r === 0;
-}
-
-// --- 17. 辅助函数 ---
-const getBool = async (k, e) => (await getCfg(k, e)) === "true";
-const getJsonCfg = async (k, e) => safeParse(await getCfg(k, e), []);
-
-function escapeHTML(t) {
-  return (t || "")
-    .toString()
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function truncateText(t, max) {
-  const s = (t || "").toString();
-  return s.length > max ? s.slice(0, Math.max(0, max - 3)) + "..." : s;
-}
-
-function safeRegexTest(pattern, text) {
-  try {
-    if (!pattern || typeof pattern !== "string") return false;
-    const p = pattern.trim();
-    if (!p || p.length > REGEX_MAX_PATTERN_LEN) return false;
-
-    for (const re of REGEX_REJECT_PATTERNS) {
-      if (re.test(p)) return false;
-    }
-
-    const t = (text || "").toString();
-    const t2 = t.length > REGEX_MAX_TEXT_LEN ? t.slice(0, REGEX_MAX_TEXT_LEN) : t;
-
-    return new RegExp(p, "gi").test(t2);
-  } catch {
-    return false;
-  }
-}
-
-function formatTs(v) {
-  const n = Number(v || 0);
-  if (!n || !Number.isFinite(n)) return "无";
-  try {
-    return new Date(n).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
-  } catch {
-    return "无";
-  }
-}
-
-function genNonce(len = 24) {
-  const bytes = new Uint8Array(len);
-  crypto.getRandomValues(bytes);
-  let s = "";
-  for (const b of bytes) s += (b % 36).toString(36);
-  return s;
-}
-
-function sleep(ms) {
-  return new Promise(r => setTimeout(r, ms));
-}
-
-function normalizePhone(raw) {
-  if (!raw) return "";
-  const trimmed = raw.toString().trim();
-  const hasPlus = /^\s*\+/.test(trimmed);
-  const digits = trimmed.replace(/[^\d]/g, "");
-  if (digits.length < 8 || digits.length > 15) return "";
-  return `${hasPlus ? "+" : ""}${digits}`;
-}
-
-function getPhoneRegion(phone) {
-  const p = normalizePhone(phone);
-  if (!p) return "";
-
-  if (p.startsWith("+86")) return "中国大陆";
-  if (p.startsWith("+852")) return "中国香港";
-  if (p.startsWith("+853")) return "中国澳门";
-  if (p.startsWith("+886")) return "中国台湾";
-  if (p.startsWith("+1")) return "美国/加拿大";
-  if (p.startsWith("+44")) return "英国";
-  if (p.startsWith("+81")) return "日本";
-  if (p.startsWith("+82")) return "韩国";
-  if (p.startsWith("+65")) return "新加坡";
-  if (p.startsWith("+60")) return "马来西亚";
-  if (p.startsWith("+66")) return "泰国";
-  if (p.startsWith("+84")) return "越南";
-  if (p.startsWith("+63")) return "菲律宾";
-  if (p.startsWith("+62")) return "印度尼西亚";
-  if (p.startsWith("+61")) return "澳大利亚";
-  if (p.startsWith("+64")) return "新西兰";
-
-  if (/^1[3-9]\d{9}$/.test(p)) return "中国大陆";
-  if (/^[569]\d{7}$/.test(p)) return "中国香港";
-  if (/^09\d{8}$/.test(p)) return "中国台湾";
-
-  return "未知地区";
-}
-
-function extractPhones(text) {
-  if (!text) return [];
-  const candidates = text.toString().match(/\+?\d[\d\s().-]{6,}\d/g) || [];
-  const seen = new Set();
-  const phones = [];
-  for (const item of candidates) {
-    const phone = normalizePhone(item);
-    if (!phone || seen.has(phone)) continue;
-    seen.add(phone);
-    phones.push({ phone, region: getPhoneRegion(phone) });
-    if (phones.length >= 5) break;
-  }
-  return phones;
-}
-
-async function enrichUserProfileFromMessage(msg, u, env) {
-  const patch = {};
-  const name = (((msg.from?.first_name || "") + " " + (msg.from?.last_name || "")).trim() || msg.from?.first_name || "");
-  if (name && name !== u.user_info?.name) patch.name = name;
-  if (msg.from?.username && msg.from.username !== u.user_info?.username) patch.username = msg.from.username.toString();
-
-  const contactPhone = msg.contact?.phone_number ? normalizePhone(msg.contact.phone_number) : "";
-  const phones = extractPhones(msg.text || msg.caption || "");
-  if (contactPhone) phones.unshift({ phone: contactPhone, region: getPhoneRegion(contactPhone) });
-  if (phones.length) {
-    const oldPhones = Array.isArray(u.user_info?.phones) ? u.user_info.phones : [];
-    const byPhone = new Map(oldPhones.map(p => [p.phone, p]));
-    for (const p of phones) byPhone.set(p.phone, { ...byPhone.get(p.phone), ...p, last_seen: msg.date || Math.floor(Date.now() / 1000) });
-    patch.phones = [...byPhone.values()].slice(-5);
-  }
-
-  if (Object.keys(patch).length) {
-    await updUser(u.user_id, { user_info: patch }, env);
-    u.user_info = { ...(u.user_info || {}), ...patch };
-  }
-}
-
-const getUMeta = (tgUser, dbUser, d) => {
-  const id = tgUser.id.toString();
-  const name = (((tgUser.first_name || "") + " " + (tgUser.last_name || "")).trim() || dbUser.user_info?.name || tgUser.first_name || "User");
-  const timeStr = new Date(d * 1000).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
-  const username = tgUser.username || dbUser.user_info?.username || "";
-  const usernameLine = username ? `\n🔖: <code>@${escapeHTML(username)}</code>` : "";
-  const phones = Array.isArray(dbUser.user_info?.phones) ? dbUser.user_info.phones : [];
-  const phoneLine = phones.length
-    ? `\n📞: ${phones
-        .slice(-3)
-        .map(p => `<code>${escapeHTML(p.phone)}</code> (${escapeHTML(p.region || getPhoneRegion(p.phone) || "未知地区")})`)
-        .join(" / ")}`
-    : "";
-  const note = dbUser.user_info?.note ? `\n📝 <b>备注:</b> ${escapeHTML(dbUser.user_info.note)}` : "";
-  return {
-    userId: id,
-    name,
-    topicName: `${name} | ${id}`.substring(0, 128),
-    card: `<b>🪪 用户资料</b>\n👤: <code>${escapeHTML(name)}</code>\n🆔: <code>${escapeHTML(id)}</code>${usernameLine}${phoneLine}${note}\n🕒: <code>${escapeHTML(timeStr)}</code>`
-  };
-};
-
-const getBtns = (id, blk, receiptOn = true) => ({
-  inline_keyboard: [
-    [{ text: "👤 主页", url: `tg://user?id=${id}` }],
-    [{ text: blk ? "✅ 解封" : "🚫 屏蔽", callback_data: `${blk ? "unblock" : "block"}:${id}` }],
-    [{ text: `${receiptOn ? "🔕 关闭" : "👍 开启"}送达`, callback_data: `receipt:${id}:${!receiptOn}` }],
-    [{ text: "✏️ 备注", callback_data: `note:set:${id}` }, { text: "📌 置顶", callback_data: `pin_card:${id}` }]
-  ]
 });
 
-// --- 18. Commands ---
-async function registerCommands(env) {
-  try {
-    const userCommands = [
-      { command: "start", description: "开始 / Start" },
-      { command: "receipt", description: "开关消息送达提示" }
-    ];
-    const adminCommands = [
-      { command: "start", description: "面板" },
-      { command: "receipt", description: "开关消息送达提示" },
-      { command: "help", description: "帮助" },
-      { command: "reset", description: "重置用户验证(主管理员)" }
-    ];
-
-    await api(env.BOT_TOKEN, "deleteMyCommands", { scope: { type: "default" } });
-    await api(env.BOT_TOKEN, "setMyCommands", { commands: userCommands, scope: { type: "default" } });
-
-    const admins = [...(env.ADMIN_IDS || "").split(/[,，]/), ...(await getJsonCfg("authorized_admins", env))];
-    const uniqueAdmins = [...new Set(admins.map(i => i.toString().trim()).filter(Boolean))];
-
-    for (const id of uniqueAdmins) {
-      await api(env.BOT_TOKEN, "setMyCommands", {
-        commands: adminCommands,
-        scope: { type: "chat", chat_id: id }
-      });
-    }
-  } catch {}
-}
-
-// --- 19. 回调处理（黑名单/备注/置顶/未读已阅） ---
-async function handleCallback(cb, env) {
-  const { data, message: msg, from } = cb;
-  const [act, p1, p2] = (data || "").split(":");
-
-  if (act === "inbox" && p1 === "del") {
-    await api(env.BOT_TOKEN, "deleteMessage", { chat_id: msg.chat.id, message_id: msg.message_id }).catch(() => {});
-    if (p2) {
-      const u = await getUser(p2, env);
-      await updUser(p2, { user_info: { ...u.user_info, last_notify: 0 } }, env);
-    }
-    return api(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: cb.id, text: "已处理" }).catch(() => {});
-  }
-
-  if (act === "note" && p1 === "set") {
-    await setCfg(`admin_state:${from.id}`, JSON.stringify({ action: "input_note", target: p2 }), env);
-    return api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: msg.chat.id,
-      message_thread_id: msg.message_thread_id,
-      text: "⌨️ 请回复备注内容 (回复 /clear 清除):"
-    });
-  }
-
-  if (act === "receipt_me") {
-    const enabled = p1 === "true";
-    const uid = from.id.toString();
-    const u = await getUser(uid, env);
-    await updUser(uid, { user_info: { receipt_enabled: enabled } }, env);
-    u.user_info = { ...(u.user_info || {}), receipt_enabled: enabled };
-    await api(env.BOT_TOKEN, "editMessageText", {
-      chat_id: msg.chat.id,
-      message_id: msg.message_id,
-      text: getVerifiedNoticeText(u, enabled),
-      parse_mode: "HTML",
-      reply_markup: getUserReceiptKB(enabled)
-    }).catch(() => {});
-    return api(env.BOT_TOKEN, "answerCallbackQuery", {
-      callback_query_id: cb.id,
-      text: enabled ? "送达提示已开启" : "送达提示已关闭"
-    }).catch(() => {});
-  }
-
-  if (act === "receipt") {
-    if (!(await isAuthAdmin(from.id, env))) {
-      return api(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: cb.id, text: "无权", show_alert: true }).catch(() => {});
-    }
-    const uid = p1;
-    const enabled = p2 === "true";
-    const u = await getUser(uid, env);
-    await updUser(uid, { user_info: { receipt_enabled: enabled } }, env);
-    await api(env.BOT_TOKEN, "editMessageReplyMarkup", {
-      chat_id: msg.chat.id,
-      message_id: msg.message_id,
-      reply_markup: getBtns(uid, u.is_blocked, enabled)
-    }).catch(() => {});
-    return api(env.BOT_TOKEN, "answerCallbackQuery", {
-      callback_query_id: cb.id,
-      text: enabled ? "该用户送达提示已开启" : "该用户送达提示已关闭"
-    }).catch(() => {});
-  }
-
-  if (act === "config") {
-    if (!(await isPrimaryAdmin(from.id, env))) {
-      return api(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: cb.id, text: "无权", show_alert: true }).catch(() => {});
-    }
-    await api(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: cb.id }).catch(() => {});
-    const [, t, k, v] = (data || "").split(":");
-    return handleAdminConfig(msg.chat.id, msg.message_id, t, k, v, env);
-  }
-
-  if (msg.chat.id.toString() === env.ADMIN_GROUP_ID && ["block", "unblock"].includes(act)) {
-    if (!(await isAuthAdmin(from.id, env))) {
-      return api(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: cb.id, text: "无权", show_alert: true }).catch(() => {});
-    }
-    const isB = act === "block";
-    const uid = p1;
-    const u = await getUser(uid, env);
-    await updUser(uid, { is_blocked: isB, block_count: 0 }, env);
-
-    if (u.user_info.card_msg_id) {
-      const receiptOn = await getReceiptNoticeEnabled(u, env);
-      api(env.BOT_TOKEN, "editMessageReplyMarkup", {
-        chat_id: env.ADMIN_GROUP_ID,
-        message_id: u.user_info.card_msg_id,
-        reply_markup: getBtns(uid, isB, receiptOn)
-      }).catch(() => {});
-    }
-    await manageBlacklist(env, u, { id: uid, first_name: u.user_info.name || "User", username: u.user_info.username }, isB);
-    api(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: cb.id, text: isB ? "已屏蔽" : "已解封" }).catch(() => {});
-  }
-
-  if (act === "pin_card") {
-    if (!(await isAuthAdmin(from.id, env))) {
-      return api(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: cb.id, text: "无权", show_alert: true }).catch(() => {});
-    }
-    api(env.BOT_TOKEN, "pinChatMessage", { chat_id: msg.chat.id, message_id: msg.message_id, message_thread_id: msg.message_thread_id }).catch(() => {});
-    api(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: cb.id, text: "已置顶" }).catch(() => {});
-  }
-}
-
-// --- 20. 管理员回复（无文字回执） ---
-async function handleAdminReply(msg, env) {
-  if (!msg.message_thread_id || msg.from.is_bot || !(await isAuthAdmin(msg.from.id, env))) return;
-
-  const stateStr = await getCfg(`admin_state:${msg.from.id}`, env);
-  if (stateStr) {
-    const state = safeParse(stateStr);
-    if (state.action === "input_note") {
-      const u = await getUser(state.target, env);
-      u.user_info.note = msg.text === "/clear" || msg.text === "清除" ? "" : msg.text;
-      await updUser(state.target, { user_info: u.user_info }, env);
-      await setCfg(`admin_state:${msg.from.id}`, "", env);
-
-      if (u.topic_id && u.user_info.card_msg_id) {
-        const meta = getUMeta(
-          { id: state.target, first_name: u.user_info.name, username: u.user_info.username },
-          u,
-          u.user_info.join_date || Date.now() / 1000
-        );
-        api(env.BOT_TOKEN, "editMessageText", {
-          chat_id: env.ADMIN_GROUP_ID,
-          message_id: u.user_info.card_msg_id,
-          text: meta.card,
-          parse_mode: "HTML",
-          reply_markup: getBtns(state.target, u.is_blocked, await getReceiptNoticeEnabled(u, env))
-        }).catch(() => {});
-      }
-      return api(env.BOT_TOKEN, "sendMessage", { chat_id: msg.chat.id, message_thread_id: msg.message_thread_id, text: "✅ 备注已更新" });
-    }
-  }
-
-  const uid = (await sql(env, "SELECT user_id FROM users WHERE topic_id = ?", msg.message_thread_id.toString(), "first"))?.user_id;
-  if (!uid) return;
-
-  try {
-    await api(env.BOT_TOKEN, "copyMessage", { chat_id: uid, from_chat_id: msg.chat.id, message_id: msg.message_id });
-  } catch {
-    api(env.BOT_TOKEN, "sendMessage", { chat_id: msg.chat.id, message_thread_id: msg.message_thread_id, text: "❌ 发送失败 (用户可能已停止Bot)" }).catch(() => {});
-  }
-}
-
-// --- 21. 编辑消息提示 ---
-async function handleEdit(msg, env) {
-  const uid = msg.from?.id?.toString();
-  if (!uid) return;
-  const u = await getUser(uid, env);
-  // 编辑消息同样必须遵守封禁状态，避免封禁后通过 edit_message 继续触达管理话题。
-  if (u.is_blocked && !(await isAuthAdmin(uid, env))) return;
-  if (u.topic_id) {
-    const txt = (msg.text || msg.caption || "[非文本]").slice(0, 3500);
-    api(env.BOT_TOKEN, "sendMessage", {
-      chat_id: env.ADMIN_GROUP_ID,
-      message_thread_id: u.topic_id,
-      text: `✏️ <b>用户修改了消息:</b>\n${escapeHTML(txt)}`,
-      parse_mode: "HTML"
-    }).catch(() => {});
-  }
-}
-
-// --- 22. 面板（移除回执功能项） ---
-async function handleAdminConfig(cid, mid, type, key, val, env) {
-  const render = (txt, kb) =>
-    api(env.BOT_TOKEN, mid ? "editMessageText" : "sendMessage", {
-      chat_id: cid,
-      message_id: mid,
-      text: txt,
-      parse_mode: "HTML",
-      reply_markup: kb
-    });
-  const back = { text: "🔙 返回", callback_data: "config:menu" };
-
-  try {
-    if (!type || type === "menu") {
-      if (!key)
-        return render("⚙️ <b>控制面板</b>", {
-          inline_keyboard: [
-            [{ text: "📝 基础", callback_data: "config:menu:base" }, { text: "🤖 自动回复", callback_data: "config:menu:ar" }],
-            [{ text: "🚫 屏蔽词", callback_data: "config:menu:kw" }, { text: "🛠 过滤", callback_data: "config:menu:fl" }],
-            [{ text: "👮 协管", callback_data: "config:menu:auth" }, { text: "💾 备份/通知", callback_data: "config:menu:bak" }],
-            [{ text: "🌙 营业状态", callback_data: "config:menu:busy" }, { text: "🌐 AI 翻译", callback_data: "config:menu:ai" }],
-            [{ text: "👍 送达提示", callback_data: "config:menu:receipt" }]
-          ]
-        });
-
-      if (key === "base") {
-        const qaOn = await getBool("enable_qa_verify", env);
-        return render(`基础配置\n验证方式: 随机算术题（无需第三方验证码）\n题目: 随机加法、减法、乘法\n答案范围: 0-99\n问题验证: ${qaOn ? "✅ 已开启" : "❌ 已关闭"}`, {
-          inline_keyboard: [
-            [{ text: "欢迎语", callback_data: "config:edit:welcome_msg" }],
-            [{ text: `随机算术验证: ${qaOn ? "✅ 开启" : "❌ 关闭"}`, callback_data: `config:toggle:enable_qa_verify:${!qaOn}` }],
-            [back]
-          ]
-        });
-      }
-
-      if (key === "captcha") {
-        const mode = await getCfg("captcha_mode", env);
-        const captchaOn = await getBool("enable_verify", env);
-        const mark = (on, m) => (captchaOn === on && (!on || mode === m) ? "✅ " : "");
-
-        return render("验证码模式\n请选择一种模式：", {
-          inline_keyboard: [
-            [{ text: `${mark(true, "turnstile")}Cloudflare`, callback_data: "config:set_captcha:turnstile:true" }],
-            [{ text: `${mark(true, "recaptcha")}Google`, callback_data: "config:set_captcha:recaptcha:true" }],
-            [{ text: `${mark(false)}关闭验证`, callback_data: "config:set_captcha:off:false" }],
-            [{ text: "🔙 返回基础", callback_data: "config:menu:base" }]
-          ]
-        });
-      }
-
-      if (key === "fl") return render("🛠 <b>过滤设置</b> (点击切换)", await getFilterKB(env));
-      if (["ar", "kw", "auth"].includes(key)) return render(`列表: ${key}`, await getListKB(key, env));
-
-      if (key === "bak") {
-        const bid = await getCfg("backup_group_id", env),
-          uid = await getCfg("unread_topic_id", env),
-          blk = await getCfg("blocked_topic_id", env);
-        return render(`💾 <b>备份与通知</b>\n备份群: ${bid || "无"}\n未读话题: ${uid ? `✅ (${uid})` : "⏳"}\n黑名单话题: ${blk ? `✅ (${blk})` : "⏳"}`, {
-          inline_keyboard: [
-            [{ text: "设备份群", callback_data: "config:edit:backup_group_id" }, { text: "清备份", callback_data: "config:cl:backup_group_id" }],
-            [{ text: "重置聚合话题", callback_data: "config:cl:unread_topic_id" }, { text: "重置黑名单", callback_data: "config:cl:blocked_topic_id" }],
-            [{ text: "📤 导出配置", callback_data: "config:export:config" }, { text: "📥 导入配置", callback_data: "config:import:config" }],
-            [back]
-          ]
-        });
-      }
-
-      if (key === "busy") {
-        const on = await getBool("busy_mode", env),
-          msgText = await getCfg("busy_msg", env);
-        return render(`🌙 <b>营业状态</b>\n当前: ${on ? "🔴 休息中" : "🟢 营业中"}\n回复语: ${escapeHTML(msgText)}`, {
-          inline_keyboard: [
-            [{ text: `切换为 ${on ? "🟢 营业" : "🔴 休息"}`, callback_data: `config:toggle:busy_mode:${!on}` }],
-            [{ text: "✏️ 修改回复语", callback_data: "config:edit:busy_msg" }],
-            [back]
-          ]
-        });
-      }
-
-      if (key === "receipt") {
-        const stats = await getReceiptStats(env);
-        return render(`👍 <b>送达提示</b>
-默认状态: ${stats.defaultOn ? "✅ 开启" : "❌ 关闭"}
-用户总数: <code>${stats.total}</code>
-单独开启: <code>${stats.explicitOn}</code>
-单独关闭: <code>${stats.explicitOff}</code>
-继承默认: <code>${stats.inherit}</code>`, {
-          inline_keyboard: [
-            [
-              { text: `${stats.defaultOn ? "✅ " : ""}默认开启`, callback_data: "config:receipt_default:receipt_default_enabled:true" },
-              { text: `${!stats.defaultOn ? "✅ " : ""}默认关闭`, callback_data: "config:receipt_default:receipt_default_enabled:false" }
-            ],
-            [{ text: "👍 批量全部开启", callback_data: "config:receipt_all:all:true" }],
-            [{ text: "🔕 批量全部关闭", callback_data: "config:receipt_all:all:false" }],
-            [back]
-          ]
-        });
-      }
-
-      if (key === "ai") {
-        const on = await getBool("enable_ai_translation", env),
-          target = await getCfg("ai_translation_target_lang", env),
-          model = normalizeAiModel(await getCfg("ai_translation_model", env)),
-          lastOk = formatTs(await getCfg("ai_last_success_ts", env)),
-          lastModel = await getCfg("ai_last_model", env),
-          lastErr = await getCfg("ai_last_error", env),
-          lastErrAt = formatTs(await getCfg("ai_last_error_ts", env));
-        const errLine = lastErr ? `
-最近错误: <code>${escapeHTML(lastErr).slice(0, 600)}</code>
-错误时间: <code>${escapeHTML(lastErrAt)}</code>` : "";
-        return render(`🌐 <b>AI 翻译</b>
-当前: ${on ? "✅ 已开启" : "❌ 已关闭"}
-Binding: ${env.AI ? "✅ AI" : "❌ 缺失"}
-目标语言: <code>${escapeHTML(target || "简体中文")}</code>
-模型: <code>${escapeHTML(model)}</code>
-最近成功: <code>${escapeHTML(lastOk)}</code>${lastModel ? `
-成功模型: <code>${escapeHTML(lastModel)}</code>` : ""}${errLine}`, {
-          inline_keyboard: [
-            [{ text: `${on ? "❌ 关闭" : "✅ 开启"}翻译`, callback_data: `config:toggle:enable_ai_translation:${!on}` }],
-            [{ text: "🧪 测试 AI", callback_data: "config:test_ai:now" }],
-            [{ text: "✏️ 目标语言", callback_data: "config:edit:ai_translation_target_lang" }, { text: "🧠 模型", callback_data: "config:edit:ai_translation_model" }],
-            [back]
-          ]
-        });
-      }
+// 核心功能：剪贴板复制
+function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(showToast).catch(fallbackCopy);
+    } else {
+        fallbackCopy();
     }
 
-    if (type === "test_ai") {
-      const target = (await getCfg("ai_translation_target_lang", env)) || "简体中文";
-      const model = (await getCfg("ai_translation_model", env)) || DEFAULT_AI_MODEL;
-      try {
-        const { translated, modelUsed } = await runAiTranslation(env, model, target, "Hello, this is an AI translation test.");
-        await recordAiSuccess(env, modelUsed);
-        return render(`✅ <b>AI 测试成功</b>
-模型: <code>${escapeHTML(modelUsed)}</code>
-结果:
-<code>${escapeHTML(translated || "(空结果)")}</code>`, {
-          inline_keyboard: [[{ text: "🔙 返回 AI 面板", callback_data: "config:menu:ai" }]]
-        });
-      } catch (e) {
-        const detail = e?.message || String(e);
-        await recordAiError(env, detail);
-        return render(`❌ <b>AI 测试失败</b>
-<code>${escapeHTML(detail)}</code>`, {
-          inline_keyboard: [[{ text: "🔙 返回 AI 面板", callback_data: "config:menu:ai" }]]
-        });
-      }
-    }
-
-    if (type === "toggle") {
-      await setCfg(key, val, env);
-      return key === "busy_mode"
-        ? handleAdminConfig(cid, mid, "menu", "busy", null, env)
-        : key === "enable_ai_translation"
-          ? handleAdminConfig(cid, mid, "menu", "ai", null, env)
-        : key === "enable_qa_verify"
-          ? handleAdminConfig(cid, mid, "menu", "base", null, env)
-          : render("🛠 <b>过滤设置</b>", await getFilterKB(env));
-    }
-
-    if (type === "receipt_default") {
-      await setCfg("receipt_default_enabled", val === "true" ? "true" : "false", env);
-      return handleAdminConfig(cid, mid, "menu", "receipt", null, env);
-    }
-
-    if (type === "receipt_all") {
-      const enabled = val === "true";
-      await setCfg("receipt_default_enabled", enabled ? "true" : "false", env);
-      const count = await setReceiptForAllUsers(env, enabled);
-      await render(`✅ 已将 ${count} 个用户的送达提示全部${enabled ? "开启" : "关闭"}。`, {
-        inline_keyboard: [[{ text: "返回送达提示", callback_data: "config:menu:receipt" }], [back]]
-      });
-      return;
-    }
-
-    if (type === "set_captcha") {
-      if (key === "turnstile" || key === "recaptcha") {
-        await setCfg("captcha_mode", key, env);
-        await setCfg("enable_verify", val === "true" ? "true" : "false", env);
-      } else {
-        await setCfg("enable_verify", "false", env);
-      }
-      return handleAdminConfig(cid, mid, "menu", "captcha", null, env);
-    }
-
-    if (type === "cl") {
-      await setCfg(key, key === "authorized_admins" ? "[]" : "", env);
-      return handleAdminConfig(
-        cid,
-        mid,
-        "menu",
-        key === "unread_topic_id" || key === "blocked_topic_id" ? "bak" : key === "authorized_admins" ? "auth" : "bak",
-        null,
-        env
-      );
-    }
-
-    if (type === "export" && key === "config") {
-      await exportConfigBackup(cid, env);
-      return render("✅ 配置备份已导出。", { inline_keyboard: [[back]] });
-    }
-
-    if (type === "import" && key === "config") {
-      await setCfg(`admin_state:${cid}`, JSON.stringify({ action: "import_config" }), env);
-      return api(env.BOT_TOKEN, "editMessageText", {
-        chat_id: cid,
-        message_id: mid,
-        text: "请发送配置备份 JSON 文本，或直接发送导出的 .json 文件。\n发送 /cancel 取消。",
-        parse_mode: "HTML"
-      });
-    }
-
-    if (type === "del") {
-      const realK = LIST_CONFIG_KEYS[key] || "keyword_responses";
-      let l = await getJsonCfg(realK, env);
-      l = (Array.isArray(l) ? l : []).filter(i => (i.id || i).toString() !== val);
-      await setCfg(realK, JSON.stringify(l), env);
-      return render(`列表: ${key}`, await getListKB(key, env));
-    }
-
-    if (type === "edit" || type === "add") {
-      await setCfg(`admin_state:${cid}`, JSON.stringify({ action: "input", key: key + (type === "add" ? "_add" : "") }), env);
-
-      let promptText = `请输入 ${key} 的值 (/cancel 取消):`;
-      if (key === "ar" && type === "add") promptText = `请输入自动回复规则，格式：\n<b>关键词===回复内容</b>\n\n例如：价格===请联系人工客服\n(/cancel 取消)`;
-      if (key === "welcome_msg") promptText = `请发送新的欢迎语 (/cancel 取消):\n\n• 支持 <b>文字</b> 或 <b>图片/视频/GIF</b>\n• 支持占位符: {name}\n• 直接发送媒体即可`;
-      if (key === "ai_translation_target_lang") promptText = `请输入目标语言 (/cancel 取消):\n例如：简体中文、English、日本語、한국어、Русский`;
-      if (key === "ai_translation_model") promptText = `请输入 Workers AI 模型名 (/cancel 取消):\n默认：@cf/meta/llama-3.1-8b-instruct-fast`;
-      return api(env.BOT_TOKEN, "editMessageText", { chat_id: cid, message_id: mid, text: promptText, parse_mode: "HTML" });
-    }
-
-    if (type === "rotate_mode") {
-      const currentMode = await getCfg("captcha_mode", env);
-      const isEnabled = await getBool("enable_verify", env);
-      let nextMode = "turnstile",
-        nextEnable = "true",
-        toast = "已切换: Cloudflare";
-      if (isEnabled) {
-        if (currentMode === "turnstile") {
-          nextMode = "recaptcha";
-          toast = "已切换: Google";
-        } else {
-          nextEnable = "false";
-          nextMode = currentMode;
-          toast = "验证已关闭";
+    function fallbackCopy() {
+        const textArea = document.createElement("textarea");
+        textArea.value = text;
+        textArea.style.position = "fixed";
+        textArea.style.opacity = "0";
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        try {
+            document.execCommand('copy');
+            showToast();
+        } catch (err) {
+            alert('复制失败，请手动复制链接');
         }
-      }
-      await setCfg("captcha_mode", nextMode, env);
-      await setCfg("enable_verify", nextEnable, env);
-      return render(`基础配置已更新\n${toast}`, { inline_keyboard: [[back]] });
-    }
-  } catch (e) {
-    console.error("handleAdminConfig error:", e);
-  }
-}
-
-async function getFilterKB(env) {
-  const items = FILTER_BUTTON_ROWS.flat();
-  const states = Object.fromEntries(await Promise.all(items.map(async ([, k]) => [k, (await getBool(k, env)) ? "✅" : "❌"])));
-  const button = ([text, key]) => ({ text: `${text} ${states[key]}`, callback_data: `config:toggle:${key}:${states[key] === "❌"}` });
-
-  return {
-    inline_keyboard: [
-      ...FILTER_BUTTON_ROWS.map(row => row.map(button)),
-      [{ text: "🔙 返回", callback_data: "config:menu" }]
-    ]
-  };
-}
-
-async function getListKB(type, env) {
-  const k = LIST_CONFIG_KEYS[type] || "authorized_admins";
-  const l = await getJsonCfg(k, env);
-  const btns = (Array.isArray(l) ? l : []).map(i => [{ text: `🗑 ${type === "ar" ? i.keywords : i}`, callback_data: `config:del:${type}:${i.id || i}` }]);
-  btns.push([{ text: "➕ 添加", callback_data: `config:add:${type}` }], [{ text: "🔙 返回", callback_data: "config:menu" }]);
-  return { inline_keyboard: btns };
-}
-
-async function handleAdminInput(id, msg, state, env) {
-  const txt = msg.text || "";
-  if (txt === "/cancel") {
-    await sql(env, "DELETE FROM config WHERE key=?", `admin_state:${id}`);
-    return handleAdminConfig(id, null, "menu", null, null, env);
-  }
-
-  if (state.action === "import_config") {
-    try {
-      const raw = msg.document?.file_id ? await getTelegramFileText(msg.document.file_id, env) : txt;
-      const imported = await importConfigBackup(raw, env);
-      await sql(env, "DELETE FROM config WHERE key=?", `admin_state:${id}`);
-      await api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: `✅ 配置导入完成，共 ${imported.length} 项。` });
-      return handleAdminConfig(id, null, "menu", "bak", null, env);
-    } catch (e) {
-      return api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: `❌ 导入失败: ${e.message}\n请重新发送 JSON，或 /cancel 取消。` });
-    }
-  }
-
-  let k = state.key,
-    val = txt;
-  try {
-    if (k === "welcome_msg") {
-      if (msg.photo || msg.video || msg.animation) {
-        let fileId, type;
-        if (msg.photo) {
-          type = "photo";
-          fileId = msg.photo[msg.photo.length - 1].file_id;
-        } else if (msg.video) {
-          type = "video";
-          fileId = msg.video.file_id;
-        } else if (msg.animation) {
-          type = "animation";
-          fileId = msg.animation.file_id;
-        }
-        val = JSON.stringify({ type: type, file_id: fileId, caption: msg.caption || "" });
-      } else {
-        val = txt;
-      }
-    } else if (k.endsWith("_add")) {
-      k = k.replace("_add", "");
-      const realK = LIST_CONFIG_KEYS[k] || "authorized_admins";
-      const list = await getJsonCfg(realK, env);
-      const arr = Array.isArray(list) ? list : [];
-      if (k === "ar") {
-        const [kk, rr] = txt.split("===");
-        if (kk && rr) arr.push({ keywords: kk, response: rr, id: Date.now() });
-        else return api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: "❌ 格式错误，请使用：关键词===回复内容" });
-      } else arr.push(txt);
-      val = JSON.stringify(arr);
-      k = realK;
-    } else if (k === "authorized_admins") {
-      val = JSON.stringify(txt.split(/[,，]/).map(s => s.trim()).filter(Boolean));
+        document.body.removeChild(textArea);
     }
 
-    await setCfg(k, val, env);
-    await sql(env, "DELETE FROM config WHERE key=?", `admin_state:${id}`);
-    const displayVal = val.startsWith("{") && k === "welcome_msg" ? "[媒体配置]" : val.substring(0, 100);
-    await api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: `✅ ${k} 已更新:\n${displayVal}` }).catch(() => {});
-    await handleAdminConfig(id, null, "menu", null, null, env);
-  } catch (e) {
-    api(env.BOT_TOKEN, "sendMessage", { chat_id: id, text: `❌ 失败: ${e.message}` }).catch(() => {});
-  }
+    function showToast() {
+        const toast = document.getElementById("toast");
+        toast.classList.add("show");
+        if (window.toastTimer) clearTimeout(window.toastTimer);
+        window.toastTimer = setTimeout(() => {
+            toast.classList.remove("show");
+        }, 2200);
+    }
 }
+
+// 核心功能：打开二维码弹窗
+function showQR(title, text) {
+    document.getElementById("qrTitle").innerText = title;
+    document.getElementById("qrImage").src = "https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=" + encodeURIComponent(text);
+    document.getElementById("qrModal").classList.add("show");
+}
+
+// 核心功能：关闭二维码弹窗
+function closeQR() {
+    document.getElementById("qrModal").classList.remove("show");
+}
+
+// 商业化升级：广告点击数据统计/埋点追踪占位函数
+function trackAdClick(adPositionId) {
+    console.log(`[商业统计] 广告位被点击: ${adPositionId}`);
+    // 后期如需接入自建统计或 Google Analytics，可在下方直接追加代码
+    // fetch(`/api/track?pos=${adPositionId}`);
+}
+</script>
+
+</body>
+</html>
